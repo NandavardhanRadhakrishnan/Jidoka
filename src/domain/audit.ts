@@ -18,7 +18,9 @@ export type AuditKind =
   | "duplicate_dismissed"
   | "step_rerun"
   | "reopen_skipped"
-  | "type_updated";
+  | "type_updated"
+  | "handoff_sent"
+  | "handoff_send_failed";
 
 /** Who acted: automatic pipeline work, an AI worker finishing a task, or a person. */
 export type AuditActor = "system" | "ai" | "human";

@@ -103,6 +103,7 @@ export function createApp(baseConfig: Config): App {
     "/",
     createHandoffRoutes({
       db,
+      appDeps: deps,
       ...(config.terminalCommand ? { terminalCommand: config.terminalCommand } : {}),
     }),
   );
