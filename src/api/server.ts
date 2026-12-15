@@ -26,8 +26,11 @@ import {
   retriageOpenTasksForType,
   setTaskPriority,
   refreshPriorityForType,
+  waitHasSendInFlight,
   type AppDeps,
 } from "../orchestrator";
+
+const SEND_IN_FLIGHT = "a draft is being sent; try again when it finishes";
 
 /** Parsed body, or null when the client sent something that is not JSON. */
 async function readJson<T>(c: Context): Promise<T | null> {
@@ -164,9 +167,14 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     if (!wait.endsOn.includes("human")) {
       return c.json({ error: "this wait can only end by reply or time" }, 409);
     }
+    if (waitHasSendInFlight(deps, id)) return c.json({ error: SEND_IN_FLIGHT }, 409);
     const task = await resumeWait(deps, id, "done", "human");
-    // Another resume (a reply, the timer) claimed it between the check and here.
-    if (!task) return c.json({ error: "task is not waiting" }, 409);
+    if (!task) {
+      // A send started, or another resume (a reply, the timer) claimed the
+      // wait, between the checks above and here.
+      if (waitHasSendInFlight(deps, id)) return c.json({ error: SEND_IN_FLIGHT }, 409);
+      return c.json({ error: "task is not waiting" }, 409);
+    }
     return c.json({ task });
   });
 

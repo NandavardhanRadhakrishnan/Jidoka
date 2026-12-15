@@ -483,10 +483,29 @@ async function settleRun(
 }
 
 /**
+ * True while one of the task's drafts is mid-send (`send.status === "sending"`).
+ * A resume waits for it: the resumed run writes the task's handoff back when it
+ * settles, which would put a send that finished meanwhile back to `sending`.
+ */
+export function waitHasSendInFlight(deps: AppDeps, taskId: string): boolean {
+  const handoff = getTask(deps.db, taskId)?.context.handoff;
+  if (!Array.isArray(handoff)) return false;
+  return handoff.some(
+    (target) =>
+      typeof target === "object" &&
+      target !== null &&
+      (target as { kind?: unknown }).kind === "draft" &&
+      (target as { send?: { status?: unknown } }).send?.status === "sending",
+  );
+}
+
+/**
  * Ends a task's wait and continues its rule from the step after the `wait`.
  * Ending is the atomic `claimWait`: whoever claims the row resumes, and
  * everyone else (a second tick, a human click racing the timer) gets null and
  * touches nothing. The rule is the version the run suspended in, loaded by id.
+ * While a draft is being sent it also returns null and leaves the wait row in
+ * place, so the timer tries again on a later tick (see `waitHasSendInFlight`).
  */
 export async function resumeWait(
   deps: AppDeps,
@@ -494,6 +513,8 @@ export async function resumeWait(
   outcome: WaitOutcome,
   actor: "timer" | "source" | "human",
 ): Promise<Task | null> {
+  // Checked and claimed with no await in between, so a send cannot start in the gap.
+  if (waitHasSendInFlight(deps, taskId)) return null;
   const wait = claimWait(deps.db, taskId);
   if (!wait) return null;
   const task = getTask(deps.db, taskId);
@@ -514,13 +535,15 @@ export async function resumeWait(
     data: { outcome, actor },
   });
 
-  // The run continues from the suspension's context, but the task kept living
-  // while it waited: a human edited its drafts, a duplicate was merged into it,
-  // its priority was pinned. Those live values win over the snapshot.
+  // The run continues from the task's live context, not the suspension's
+  // snapshot: the task kept living while it waited (a human edited its drafts,
+  // a duplicate was merged into it, its priority was pinned or un-pinned), and
+  // the live context already holds everything the snapshot did. Spreading the
+  // snapshot in would only bring back keys deleted during the wait.
   const { wait: _wait, ruleLog: _ruleLog, pendingChange: _pending, ...live } = task.context;
   const running = updateTask(deps.db, taskId, {
     state: "processing",
-    context: carryPendingChange(deps, taskId, { ...wait.suspended.context, ...live }),
+    context: carryPendingChange(deps, taskId, live),
   });
 
   const rule = getRule(deps.db, wait.ruleId);

@@ -489,7 +489,9 @@ async function runSteps(
       case "branch": {
         const value = state.context[step.on];
         const key = typeof value === "string" ? value : JSON.stringify(value);
-        const caseSteps = step.cases[key];
+        // hasOwn, so an output like "toString" or "constructor" is not read
+        // off the object's prototype as a case.
+        const caseSteps = Object.hasOwn(step.cases, key) ? step.cases[key] : undefined;
         const chosen = caseSteps ?? step.default ?? [];
         state.log.push({ stepId: step.id, type: step.type, output: key });
         await runSteps(deps, chosen, task, state, owningRuleId);

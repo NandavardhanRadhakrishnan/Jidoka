@@ -98,6 +98,31 @@ test("a branch step runs the matching case and falls back to default", async () 
   expect(unknown.log.map((e) => e.stepId)).toEqual(["s1", "s2", "s2c"]);
 });
 
+test("a branch on an object built-in name like toString or constructor runs the default", async () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [
+      { id: "s1", type: "ai", prompt: "Classify {{task.title}}", output: "category" },
+      {
+        id: "s2",
+        type: "branch",
+        on: "category",
+        cases: { external: [{ id: "s2a", type: "assign", to: "ai" }] },
+        default: [{ id: "s2c", type: "assign", to: "human" }],
+      },
+    ],
+  });
+
+  for (const output of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+    const result = await runRule(
+      { provider: scriptedProvider([output]), callTool: noTools, loadRule: noRules },
+      definition,
+      task,
+    );
+    expect(result.log.map((e) => e.stepId)).toEqual(["s1", "s2", "s2c"]);
+    expect(result.assignee).toBe("human");
+  }
+});
+
 test("an mcp_tool step renders its input and stores the tool result", async () => {
   const definition = RuleDefinitionSchema.parse({
     steps: [

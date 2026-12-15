@@ -20,6 +20,8 @@ import {
   mergeTasks,
   retriageOpenTasksForType,
   settleBackgroundDrains,
+  setTaskPriority,
+  waitHasSendInFlight,
   type AppDeps,
 } from "../src/orchestrator";
 
@@ -459,6 +461,79 @@ test("a draft edited while the task waits survives the resume", async () => {
   expect(after?.state).toBe("assigned_human");
   expect(after?.context.handoff).toEqual([{ kind: "draft", label: "Reply", content: "edited by hand" }]);
   expect(getTask(db, task.id)?.context.handoff).toEqual([{ kind: "draft", label: "Reply", content: "edited by hand" }]);
+});
+
+/** Puts one send-backed draft with the given status on a waiting task, as the send route would. */
+function setDraftSendStatus(db: Db, taskId: string, status: "ready" | "sending" | "sent" | "failed") {
+  const current = getTask(db, taskId)!;
+  updateTask(db, taskId, {
+    context: {
+      ...current.context,
+      handoff: [
+        {
+          kind: "draft",
+          label: "Reply",
+          content: "drafted",
+          send: { server: "mail", tool: "reply", input: { body: "drafted" }, bodyField: "body", ruleId: null, status },
+        },
+      ],
+    },
+  });
+}
+
+test("a resume is refused while a draft is being sent: the wait row and waiting state stay", async () => {
+  const db = freshDb();
+  const { app, task, calls } = await suspended(db);
+  setDraftSendStatus(db, task.id, "sending");
+
+  expect(waitHasSendInFlight(app, task.id)).toBe(true);
+  expect(await resumeWait(app, task.id, "done", "human")).toBeNull();
+  expect(getTask(db, task.id)?.state).toBe("waiting");
+  expect(getWait(db, task.id)).not.toBeNull();
+  expect(audits(db, task.id, "wait_resumed")).toHaveLength(0);
+
+  // The timer skips it without crashing, and the row is there for the next tick.
+  expect(await wakeDueWaits(app, LATE)).toBe(0);
+  expect(await wakeDueWaits(app, LATE + 1)).toBe(0);
+  expect(getTask(db, task.id)?.state).toBe("waiting");
+  expect(getWait(db, task.id)).not.toBeNull();
+  expect(calls).toHaveLength(0);
+});
+
+for (const settled of ["sent", "failed", "ready"] as const) {
+  test(`a resume goes through once the draft's send is ${settled}`, async () => {
+    const db = freshDb();
+    const { app, task, calls } = await suspended(db);
+    setDraftSendStatus(db, task.id, "sending");
+    expect(await wakeDueWaits(app, LATE)).toBe(0);
+
+    setDraftSendStatus(db, task.id, settled);
+    expect(waitHasSendInFlight(app, task.id)).toBe(false);
+    expect(await wakeDueWaits(app, LATE)).toBe(1);
+    const after = getTask(db, task.id)!;
+    expect(after.state).toBe("assigned_human");
+    expect(getWait(db, task.id)).toBeNull();
+    expect(calls).toHaveLength(1);
+    expect((after.context.handoff as { send: { status: string } }[])[0]!.send.status).toBe(settled);
+  });
+}
+
+test("a priority un-pinned while the task waits is not pinned again by the resume", async () => {
+  const db = freshDb();
+  const h = harness(db, ["drafted"]);
+  const { task } = setup(db, waitRule());
+  setTaskPriority(h.app, task.id, "urgent");
+  const waiting = await runRuleForTask(h.app, getTask(db, task.id)!);
+  expect(waiting.state).toBe("waiting");
+  expect(getWait(db, task.id)!.suspended.context.priorityOverride).toBe(true);
+
+  setTaskPriority(h.app, task.id, "auto");
+  expect(getTask(db, task.id)!.context.priorityOverride).toBeUndefined();
+
+  const after = await resumeWait(h.app, task.id, "done", "human");
+  expect(after?.state).toBe("assigned_human");
+  expect(after?.context.priorityOverride).toBeUndefined();
+  expect(getTask(db, task.id)!.context.priorityOverride).toBeUndefined();
 });
 
 test("an assign to AI before a wait does not start the AI completion while the task waits", async () => {

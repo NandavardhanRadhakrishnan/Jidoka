@@ -76,6 +76,31 @@ test("resume answers 409 when the wait cannot end by a person", async () => {
   expect(getWait(db, task.id)).not.toBeNull();
 });
 
+test("resume answers 409 with a clear message while a draft is being sent, and works after", async () => {
+  const { req, task, db } = await setup();
+  const draft = (status: string) => [
+    {
+      kind: "draft",
+      label: "Reply",
+      content: "hi",
+      send: { server: "mail", tool: "reply", input: { body: "hi" }, bodyField: "body", ruleId: null, status },
+    },
+  ];
+  const waiting = getTask(db, task.id)!;
+  updateTask(db, task.id, { context: { ...waiting.context, handoff: draft("sending") } });
+
+  const res = await req(`/api/tasks/${task.id}/wait/resume`, "POST");
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: "a draft is being sent; try again when it finishes" });
+  expect(getTask(db, task.id)!.state).toBe("waiting");
+  expect(getWait(db, task.id)).not.toBeNull();
+
+  updateTask(db, task.id, { context: { ...getTask(db, task.id)!.context, handoff: draft("sent") } });
+  const ok = await req(`/api/tasks/${task.id}/wait/resume`, "POST");
+  expect(ok.status).toBe(200);
+  expect(getTask(db, task.id)!.state).toBe("assigned_human");
+});
+
 test("GET wait returns the wait fields, then null after resume", async () => {
   const { req, task } = await setup();
   const res = await req(`/api/tasks/${task.id}/wait`);
