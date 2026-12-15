@@ -222,3 +222,60 @@ test("validateReferences flags a draft send tool that is not in the available to
   const problems = validateReferences(definition, [], []);
   expect(problems.join("\n")).toContain("ghost/reply");
 });
+
+import { BUILDER_SYSTEM } from "../../src/rule/builder";
+
+const human = { type: "assign", to: "human" } as const;
+const waitTools = [{ name: "mail__send", description: "send", inputSchema: {} }];
+
+function waitProblems(steps: unknown[]) {
+  return validateReferences(RuleDefinitionSchema.parse({ steps }), waitTools, []);
+}
+
+test("validateReferences flags a wait that can never end", () => {
+  const problems = waitProblems([
+    { id: "w1", type: "wait", who: "x", endsOn: ["reply"], output: "o" },
+    { id: "a", ...human },
+  ]);
+  expect(problems).toContain('wait step w1 can never end: give it "until" or "human" in endsOn');
+});
+
+test("validateReferences flags invalid wait durations and offsets", () => {
+  const problems = waitProblems([
+    { id: "w1", type: "wait", who: "x", until: { after: "soon" }, output: "o1" },
+    { id: "w2", type: "wait", who: "x", until: { deadlineOffset: "31d" }, output: "o2" },
+    { id: "a", ...human },
+  ]);
+  expect(problems).toContain('invalid duration "soon" in wait step w1');
+  expect(problems).toContain('invalid deadlineOffset "31d" in wait step w2');
+});
+
+test("validateReferences flags duplicate wait outputs, including nested ones", () => {
+  const problems = waitProblems([
+    { id: "w1", type: "wait", who: "x", until: { after: "1d" }, output: "o" },
+    {
+      id: "b",
+      type: "branch",
+      on: "o",
+      cases: { replied: [{ id: "w2", type: "wait", who: "x", until: { after: "1d" }, output: "o" }, { id: "a1", ...human }] },
+      default: [{ id: "a2", ...human }],
+    },
+  ]);
+  expect(problems).toContain("duplicate wait output: o");
+});
+
+test("validateReferences accepts a dunning ladder", () => {
+  const branchTail = [{ id: "a", ...human }];
+  const problems = waitProblems([
+    { id: "w1", type: "wait", who: "customer", until: { deadlineOffset: "+31d" }, endsOn: ["reply"], output: "first" },
+    { id: "s", type: "mcp_tool", server: "mail", tool: "send", input: {}, output: "sent" },
+    { id: "w2", type: "wait", who: "customer", until: { deadlineOffset: "+61d" }, endsOn: ["reply"], output: "second" },
+    { id: "b", type: "branch", on: "second", cases: { replied: branchTail.map((s) => ({ ...s, id: "a1" })) }, default: [{ id: "a2", ...human }] },
+  ]);
+  expect(problems).toEqual([]);
+});
+
+test("BUILDER_SYSTEM teaches the wait step", () => {
+  expect(BUILDER_SYSTEM).toContain('"type": "wait"');
+  expect(BUILDER_SYSTEM).toContain("every wait must end");
+});

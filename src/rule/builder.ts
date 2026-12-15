@@ -8,6 +8,7 @@ import {
 import type { Hint } from "../domain/hint";
 import type { TaskType } from "../domain/taskType";
 import { TOOL_SEPARATOR } from "../mcp/names";
+import { parseDuration, parseOffset } from "./duration";
 
 export const BUILDER_SYSTEM = `You turn a plain-language description of how to handle a kind of task into a rule definition.
 
@@ -21,6 +22,8 @@ Step shapes:
 - { "id": "s2", "type": "mcp_tool", "server": "<server>", "tool": "<tool>", "input": { ... }, "output": "<context key>" }
 - { "id": "s3", "type": "branch", "on": "<context key>", "cases": { "<value>": [ ...steps ] }, "default": [ ...steps ] }
 - { "id": "s4", "type": "assign", "to": "ai" | "human", "note": "<optional note>", "open": [ ...handoff targets ] }
+- { "id": "s5", "type": "wait", "who": "<who or what is waited on>", "until": { "after": "3d" } | { "deadlineOffset": "+31d" }, "endsOn": ["reply" | "human"], "note": "<optional>", "output": "<context key>" }
+  A wait parks the task until the timer in "until" fires ("after" is elapsed time, "deadlineOffset" is relative to the task's deadline, e.g. "+31d" or "-2d"), a reply arrives (if "endsOn" has "reply"), or a person marks it done (if "endsOn" has "human"). The outcome lands in the output key as replied, done or timed_out; branch on it.
 
 Handoff targets (only on an assign to "human") are what the person should have in
 front of them when they pick the task up:
@@ -37,6 +40,8 @@ Rules:
 - Use an "mcp_tool" step when the exact call is known in advance.
 - When assigning to a human, add handoff targets so they do not have to go hunting: the source item's URL when the task has one, any draft the rule produced, and a session target for an agent step whose conversation is worth resuming (its id is at "<that step's output>_session").
 - Step ids are unique within the rule.
+- A wait is a mid-flow step, never the last step: after it, branch on its output key (values replied, done, timed_out) and assign in every branch. In short, every wait must end: give it "until", or "human" in "endsOn". Each wait needs its own output key.
+- Worked example, a payment-chase ladder: wait { "deadlineOffset": "+31d", "endsOn": ["reply"] }, then send or draft the chase (an mcp_tool step, or an assign draft with "send"), then wait { "deadlineOffset": "+61d", "endsOn": ["reply"] }, then branch on that wait's output (replied, timed_out), assigning to a human in every branch.
 - Every rule ends on an assign step in every branch — a task must never finish unassigned.
 - Only use mcp_tool steps for tools listed as available; use the exact server and tool names given.
 - When a step branches on an AI classification, make the ai step's prompt state the exact allowed output values, and use those values as the branch case keys.
@@ -123,6 +128,7 @@ export function validateReferences(definition: RuleDefinition, tools: ToolSpec[]
   const availableModels = new Set(models.map((m) => m.id));
   const problems: string[] = [];
   const seen = new Set<string>();
+  const waitOutputs = new Set<string>();
 
   for (const step of collectSteps(definition.steps)) {
     if (seen.has(step.id)) problems.push(`duplicate step id: ${step.id}`);
@@ -144,6 +150,20 @@ export function validateReferences(definition: RuleDefinition, tools: ToolSpec[]
           }
         }
       }
+    }
+
+    if (step.type === "wait") {
+      if (!step.until && !step.endsOn.includes("human")) {
+        problems.push(`wait step ${step.id} can never end: give it "until" or "human" in endsOn`);
+      }
+      if (step.until && "after" in step.until && parseDuration(step.until.after) === null) {
+        problems.push(`invalid duration "${step.until.after}" in wait step ${step.id}`);
+      }
+      if (step.until && "deadlineOffset" in step.until && parseOffset(step.until.deadlineOffset) === null) {
+        problems.push(`invalid deadlineOffset "${step.until.deadlineOffset}" in wait step ${step.id}`);
+      }
+      if (waitOutputs.has(step.output)) problems.push(`duplicate wait output: ${step.output}`);
+      waitOutputs.add(step.output);
     }
 
     if (step.type === "agent") {
