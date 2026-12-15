@@ -18,6 +18,13 @@ function collectToolNames(steps: RuleStep[]): string[] {
       names.push(`${step.server}${TOOL_SEPARATOR}${step.tool}`);
     } else if (step.type === "assign" && step.agentTask) {
       names.push(...step.agentTask.tools);
+    }
+    if (step.type === "assign") {
+      for (const target of step.open ?? []) {
+        if (target.kind === "draft" && target.send) {
+          names.push(`${target.send.server}${TOOL_SEPARATOR}${target.send.tool}`);
+        }
+      }
     } else if (step.type === "branch") {
       for (const caseSteps of Object.values(step.cases)) names.push(...collectToolNames(caseSteps));
       if (step.default) names.push(...collectToolNames(step.default));

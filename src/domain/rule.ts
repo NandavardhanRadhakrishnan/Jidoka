@@ -49,9 +49,27 @@ const McpToolStep = z.object({
  * prepared draft, or a command that resumes the agent session the rule
  * already ran. Every field is templated like the rest of a rule.
  */
+/** A prepared MCP call: plain data, so a later mid-flow human gate can reuse it. */
+export const ToolCallSchema = z.object({
+  server: z.string(),
+  tool: z.string(),
+  input: z.record(z.string(), z.unknown()),
+});
+
+export type ToolCall = z.infer<typeof ToolCallSchema>;
+
 export const HandoffTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("url"), label: z.string(), url: z.string() }),
-  z.object({ kind: z.literal("draft"), label: z.string(), content: z.string() }),
+  z.object({
+    kind: z.literal("draft"),
+    label: z.string(),
+    content: z.string(),
+    /**
+     * A write Jidoka prepares but never runs itself: the human edits the draft,
+     * confirms, and sends. `bodyField` names the input argument the draft text fills.
+     */
+    send: ToolCallSchema.extend({ bodyField: z.string() }).optional(),
+  }),
   z.object({ kind: z.literal("command"), label: z.string(), command: z.string() }),
   z.object({
     kind: z.literal("session"),

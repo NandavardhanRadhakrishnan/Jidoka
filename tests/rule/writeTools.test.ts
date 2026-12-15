@@ -136,3 +136,37 @@ test("the result is deduplicated and sorted", () => {
     "outlook__send_reply",
   ]);
 });
+
+test("collects the send tool of an assign draft, including inside a branch", () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [
+      {
+        id: "b",
+        type: "branch",
+        on: "k",
+        cases: {
+          a: [
+            {
+              id: "s1",
+              type: "assign",
+              to: "human",
+              open: [
+                {
+                  kind: "draft",
+                  label: "Reply",
+                  content: "x",
+                  send: { server: "gmail", tool: "reply", input: {}, bodyField: "body" },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const reply = { name: "gmail__reply", description: "", inputSchema: {} };
+  expect(computeWriteTools(definition, [reply])).toEqual(["gmail__reply"]);
+  expect(
+    computeWriteTools(definition, [{ ...reply, annotations: { readOnlyHint: true } }]),
+  ).toEqual([]);
+});

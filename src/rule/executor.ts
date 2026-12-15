@@ -1,6 +1,6 @@
 import type { AiProvider, ToolSpec } from "../ai/provider";
 import type { Assignee, Task } from "../domain/task";
-import type { AgentTaskSpec, HandoffTarget, RuleDefinition, RuleStep } from "../domain/rule";
+import type { AgentTaskSpec, HandoffTarget, RuleDefinition, RuleStep, ToolCall } from "../domain/rule";
 import { createInProcessRunner, type AgentRunner } from "../agent/runner";
 import { renderInput, renderTemplate, type TemplateScope } from "./template";
 
@@ -77,10 +77,21 @@ function resolveAgentTask(spec: AgentTaskSpec | undefined, scope: TemplateScope)
   };
 }
 
+/** A prepared tool call on a draft, with its progress; nothing runs until a human sends it. */
+export type ResolvedSend = ToolCall & {
+  bodyField: string;
+  /** The rule that produced it; send is refused unless that rule was activated. */
+  ruleId: string | null;
+  status: "ready" | "sending" | "sent" | "failed";
+  sentAt?: string;
+  output?: string;
+  error?: string;
+};
+
 /** A handoff target with its templates filled in. */
 export type ResolvedHandoffTarget =
   | { kind: "url"; label: string; url: string }
-  | { kind: "draft"; label: string; content: string }
+  | { kind: "draft"; label: string; content: string; send?: ResolvedSend }
   | { kind: "command"; label: string; command: string };
 
 /**
@@ -92,6 +103,7 @@ export function resolveHandoff(
   targets: HandoffTarget[],
   scope: TemplateScope,
   resumeCommand = (sessionId: string) => `claude --resume ${sessionId}`,
+  ruleId?: string,
 ): ResolvedHandoffTarget[] {
   const resolved: ResolvedHandoffTarget[] = [];
 
@@ -112,7 +124,26 @@ export function resolveHandoff(
 
     if (target.kind === "draft") {
       const content = renderTemplate(target.content, scope);
-      if (content.trim()) resolved.push({ kind: "draft", label, content });
+      if (!content.trim()) continue;
+      if (!target.send) {
+        resolved.push({ kind: "draft", label, content });
+        continue;
+      }
+      const input = renderInput(target.send.input, scope) as Record<string, unknown>;
+      input[target.send.bodyField] = content;
+      resolved.push({
+        kind: "draft",
+        label,
+        content,
+        send: {
+          server: target.send.server,
+          tool: target.send.tool,
+          input,
+          bodyField: target.send.bodyField,
+          ruleId: ruleId || null,
+          status: "ready",
+        },
+      });
       continue;
     }
 
@@ -315,7 +346,7 @@ async function runSteps(
       case "assign": {
         state.assignee = step.to;
         if (step.note) state.context[`note:${step.id}`] = renderTemplate(step.note, scope);
-        if (step.open?.length) state.handoff = resolveHandoff(step.open, scope);
+        if (step.open?.length) state.handoff = resolveHandoff(step.open, scope, undefined, owningRuleId);
         if (step.to === "ai") state.agentTask = resolveAgentTask(step.agentTask, scope);
         state.log.push({ stepId: step.id, type: step.type });
         break;

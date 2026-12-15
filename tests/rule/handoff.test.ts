@@ -118,3 +118,92 @@ test("an assign step with no open list produces no handoff", async () => {
 
   expect(result.handoff).toBeUndefined();
 });
+
+test("a draft with send renders its input and injects the draft text at bodyField", () => {
+  const resolved = resolveHandoff(
+    [
+      {
+        kind: "draft",
+        label: "Reply",
+        content: "Hi {{context.name}}",
+        send: {
+          server: "gmail",
+          tool: "reply",
+          input: { to: "{{task.email}}", body: "" },
+          bodyField: "body",
+        },
+      },
+    ],
+    { task: { email: "a@b.c" }, context: { name: "Sam" } },
+    undefined,
+    "r1",
+  );
+
+  expect(resolved).toEqual([
+    {
+      kind: "draft",
+      label: "Reply",
+      content: "Hi Sam",
+      send: {
+        server: "gmail",
+        tool: "reply",
+        input: { to: "a@b.c", body: "Hi Sam" },
+        bodyField: "body",
+        ruleId: "r1",
+        status: "ready",
+      },
+    },
+  ]);
+});
+
+test("a draft with empty content is dropped together with its send", () => {
+  const resolved = resolveHandoff(
+    [
+      {
+        kind: "draft",
+        label: "Reply",
+        content: "{{context.blank}}",
+        send: { server: "gmail", tool: "reply", input: {}, bodyField: "body" },
+      },
+    ],
+    scope,
+  );
+  expect(resolved).toEqual([]);
+});
+
+test("running a rule with a send draft never calls the tool", async () => {
+  const calls: string[] = [];
+  const definition = RuleDefinitionSchema.parse({
+    steps: [
+      {
+        id: "s1",
+        type: "assign",
+        to: "human",
+        open: [
+          {
+            kind: "draft",
+            label: "Reply",
+            content: "Hello",
+            send: { server: "gmail", tool: "reply", input: {}, bodyField: "body" },
+          },
+        ],
+      },
+    ],
+  });
+  const result = await runRule(
+    {
+      provider: {} as never,
+      callTool: async (s, t) => {
+        calls.push(`${s}__${t}`);
+        return "";
+      },
+      loadRule: () => null,
+      self: { typeId: "type-1", version: 1, ruleId: "r9" },
+    },
+    definition,
+    task,
+  );
+  expect(calls).toEqual([]);
+  const draft = result.handoff?.[0];
+  expect(draft?.kind === "draft" && draft.send?.ruleId).toBe("r9");
+});
