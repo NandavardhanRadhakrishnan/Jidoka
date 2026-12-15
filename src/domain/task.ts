@@ -8,6 +8,7 @@ export type TaskState =
   | "processing"
   | "assigned_ai"
   | "assigned_human"
+  | "waiting"
   | "done"
   | "failed"
   /** Triage judged the item doesn't need the connected user at all. */

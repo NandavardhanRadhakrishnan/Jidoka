@@ -55,3 +55,34 @@ test("agentTask.maxIterations is bounded like an agent step's", () => {
     }),
   ).toThrow();
 });
+
+test("a wait step parses with endsOn defaulting to []", () => {
+  const parsed = RuleDefinitionSchema.parse({
+    steps: [{ id: "w", type: "wait", output: "w", who: "customer", until: { after: "3d" } }],
+  });
+  const step = parsed.steps[0];
+  if (step?.type !== "wait") throw new Error("expected wait");
+  expect(step.endsOn).toEqual([]);
+});
+
+test("a wait step rejects an until that is neither shape", () => {
+  expect(() =>
+    RuleDefinitionSchema.parse({
+      steps: [{ id: "w", type: "wait", output: "w", who: "x", until: { foo: "1d" } }],
+    }),
+  ).toThrow();
+});
+
+test("a wait step nests inside a branch case", () => {
+  const parsed = RuleDefinitionSchema.parse({
+    steps: [
+      {
+        id: "b",
+        type: "branch",
+        on: "x",
+        cases: { a: [{ id: "w", type: "wait", output: "w", who: "x", endsOn: ["human"] }] },
+      },
+    ],
+  });
+  expect(parsed.steps).toHaveLength(1);
+});

@@ -17,6 +17,8 @@ function stepTitle(step: RuleStep): string {
       return `Call ${step.typeId || "?"} v${step.version}`;
     case "branch":
       return `Branch on ${step.on || "?"}`;
+    case "wait":
+      return step.id;
   }
 }
 
@@ -33,6 +35,8 @@ function stepDetail(step: RuleStep): string {
       return "";
     case "branch":
       return `${Object.keys(step.cases).length} case(s)${step.default ? " + default" : ""}`;
+    case "wait":
+      return step.id;
   }
 }
 

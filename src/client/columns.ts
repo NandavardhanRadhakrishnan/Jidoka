@@ -1,7 +1,7 @@
 import type { Task, TaskState } from "../domain/task";
 import type { Priority } from "../domain/priority";
 
-export type LaneKey = "needs" | "running" | "settled";
+export type LaneKey = "needs" | "running" | "waiting" | "settled";
 
 export const LANE_OF: Record<TaskState, LaneKey> = {
   needs_type_confirmation: "needs",
@@ -11,6 +11,7 @@ export const LANE_OF: Record<TaskState, LaneKey> = {
   ingested: "running",
   processing: "running",
   assigned_ai: "running",
+  waiting: "waiting",
   done: "settled",
   failed: "settled",
   dismissed: "settled",
@@ -19,11 +20,12 @@ export const LANE_OF: Record<TaskState, LaneKey> = {
 export const LANES: { key: LaneKey; label: string; sub: string }[] = [
   { key: "needs", label: "Needs you", sub: "blocked on a person" },
   { key: "running", label: "Running itself", sub: "rules at work" },
+  { key: "waiting", label: "Waiting", sub: "on someone else or a date" },
   { key: "settled", label: "Settled", sub: "closed or failed" },
 ];
 
 export function groupByLane(tasks: Task[]): Record<LaneKey, Task[]> {
-  const grouped: Record<LaneKey, Task[]> = { needs: [], running: [], settled: [] };
+  const grouped: Record<LaneKey, Task[]> = { needs: [], running: [], waiting: [], settled: [] };
   for (const task of tasks) grouped[LANE_OF[task.state]].push(task);
   return grouped;
 }
@@ -36,6 +38,7 @@ export const STATE_LABEL: Record<TaskState, string> = {
   processing: "processing",
   assigned_ai: "assigned to AI",
   assigned_human: "assigned to human",
+  waiting: "waiting",
   done: "done",
   failed: "failed",
   dismissed: "not relevant",

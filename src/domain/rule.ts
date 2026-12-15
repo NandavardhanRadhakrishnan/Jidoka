@@ -120,12 +120,33 @@ const CallRuleStep = z.object({
   version: z.number().int().positive(),
 });
 
+export type WaitOutcome = "replied" | "done" | "timed_out";
+export type WaitEnd = "reply" | "human";
+
+const WaitUntilSchema = z.union([z.object({ after: z.string() }), z.object({ deadlineOffset: z.string() })]);
+export type WaitUntil = z.infer<typeof WaitUntilSchema>;
+
+/**
+ * Parks the task in `waiting` until a timer, a reply, or a human ends it. Needs
+ * `until` or an `endsOn` containing "human" (checked at run time, not here).
+ */
+const WaitStep = z.object({
+  id: z.string(),
+  type: z.literal("wait"),
+  output: z.string(),
+  who: z.string(),
+  until: WaitUntilSchema.optional(),
+  endsOn: z.array(z.enum(["reply", "human"])).default([]),
+  note: z.string().optional(),
+});
+
 export type RuleStep =
   | z.infer<typeof AiStep>
   | z.infer<typeof AgentStep>
   | z.infer<typeof McpToolStep>
   | z.infer<typeof AssignStep>
   | z.infer<typeof CallRuleStep>
+  | z.infer<typeof WaitStep>
   | { id: string; type: "branch"; on: string; cases: Record<string, RuleStep[]>; default?: RuleStep[] };
 
 export const RuleStepSchema: z.ZodType<RuleStep> = z.lazy(() =>
@@ -135,6 +156,7 @@ export const RuleStepSchema: z.ZodType<RuleStep> = z.lazy(() =>
     McpToolStep,
     AssignStep,
     CallRuleStep,
+    WaitStep,
     z.object({
       id: z.string(),
       type: z.literal("branch"),

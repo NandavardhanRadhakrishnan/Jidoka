@@ -324,7 +324,7 @@ export function Board({
         const dateFiltered =
           lane.key === "settled" ? filterByDateRange(grouped[lane.key], settledFrom, settledTo) : grouped[lane.key];
         const laneTasks = dateFiltered.filter((t) => matchesQuery(t, searchQuery));
-        const tone = laneTone(lane.key, false);
+        const tone = laneTone(lane.key === "waiting" ? "running" : lane.key, false);
         return (
           <section key={lane.key} className="board-lane">
             <div className="board-lane-head" style={{ borderBottomColor: tone }}>

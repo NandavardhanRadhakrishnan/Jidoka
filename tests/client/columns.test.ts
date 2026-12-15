@@ -25,7 +25,7 @@ function task(id: string, state: TaskState, createdAt = "2026-01-01T00:00:00.000
 }
 
 test("every task state maps to exactly one of the three lanes", () => {
-  expect(LANES.map((l) => l.key)).toEqual(["needs", "running", "settled"]);
+  expect(LANES.map((l) => l.key)).toEqual(["needs", "running", "waiting", "settled"]);
   const states: TaskState[] = [
     "ingested",
     "needs_type_confirmation",
@@ -34,11 +34,12 @@ test("every task state maps to exactly one of the three lanes", () => {
     "processing",
     "assigned_ai",
     "assigned_human",
+    "waiting",
     "done",
     "failed",
   ];
   for (const state of states) {
-    expect(["needs", "running", "settled"]).toContain(LANE_OF[state]);
+    expect(["needs", "running", "waiting", "settled"]).toContain(LANE_OF[state]);
   }
 });
 
@@ -105,4 +106,9 @@ test("priorityBadge labels and tones the non-baseline priorities", () => {
 test("a dismissed task settles, labelled as not relevant", () => {
   expect(LANE_OF.dismissed).toBe("settled");
   expect(STATE_LABEL.dismissed).toBe("not relevant");
+});
+
+test("waiting has its own lane", () => {
+  expect(LANE_OF.waiting).toBe("waiting");
+  expect(groupByLane([task("w", "waiting")]).waiting).toHaveLength(1);
 });
