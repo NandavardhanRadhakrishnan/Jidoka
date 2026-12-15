@@ -129,3 +129,10 @@ export function readContextWait(context: Record<string, unknown>): ContextWait |
     endsOn: Array.isArray(w.endsOn) ? w.endsOn.filter((e): e is "reply" | "human" => e === "reply" || e === "human") : [],
   };
 }
+
+/** Whether the drawer shows the task's prepared handoff (drafts, links,
+ *  commands): while it is a person's to do, and while it waits, since a draft
+ *  prepared before a wait stays editable and sendable during it. */
+export function showsHandoff<T>(state: TaskState, targets: T[] | null): targets is T[] {
+  return (state === "assigned_human" || state === "waiting") && targets !== null && targets.length > 0;
+}

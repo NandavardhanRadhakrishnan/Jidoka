@@ -4,7 +4,7 @@ import type { Hint } from "../domain/hint";
 import { PRIORITIES, type Priority } from "../domain/priority";
 import { api, type HandoffTarget } from "./api";
 import { Handoff, openUrlTargets } from "./Handoff";
-import { daysUntil, deadlineUrgency, priorityBadge, readContextWait, taskAge, waitDueLabel } from "./columns";
+import { daysUntil, deadlineUrgency, priorityBadge, readContextWait, showsHandoff, taskAge, waitDueLabel } from "./columns";
 import { Icon } from "./icons";
 import { SelectTrigger } from "./SelectTrigger";
 import { TaskPeople } from "./TaskPeople";
@@ -917,6 +917,9 @@ export function TaskDetail({
                   <p className="text-muted" style={{ fontSize: 12 }}>
                     Ends when {ends.join(", or when ")}.
                   </p>
+                  {showsHandoff(task.state, handoff) && (
+                    <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />
+                  )}
                   {wait.endsOn.includes("human") && (
                     <button
                       className="btn btn-primary"
@@ -937,7 +940,9 @@ export function TaskDetail({
                 <span className="label">Yours to do</span>
                 <span style={{ fontSize: 12, color: "var(--color-neutral-800)" }}>prepared and waiting on you</span>
               </div>
-              {handoff && <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />}
+              {showsHandoff(task.state, handoff) && (
+                <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />
+              )}
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <button className="btn btn-primary" disabled={busy} onClick={() => void pickUp()}>
                   {task.context.pickedUpAt ? "Open everything again" : "Pick up"}

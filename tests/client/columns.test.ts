@@ -169,3 +169,26 @@ describe("readContextWait", () => {
     expect(readContextWait({ wait: { who: 3 } })).toBeNull();
   });
 });
+
+import { showsHandoff } from "../../src/client/columns";
+
+describe("showsHandoff", () => {
+  const draft = [{ kind: "draft", label: "Reply", content: "hi" }];
+
+  test("shows a non-empty handoff while the task waits on a person or is waiting", () => {
+    expect(showsHandoff("assigned_human", draft)).toBe(true);
+    expect(showsHandoff("waiting", draft)).toBe(true);
+  });
+
+  test("hides an empty or missing handoff", () => {
+    expect(showsHandoff("waiting", [])).toBe(false);
+    expect(showsHandoff("waiting", null)).toBe(false);
+    expect(showsHandoff("assigned_human", null)).toBe(false);
+  });
+
+  test("hides the handoff in every other state", () => {
+    for (const state of ["processing", "assigned_ai", "done", "failed", "ingested"] as TaskState[]) {
+      expect(showsHandoff(state, draft)).toBe(false);
+    }
+  });
+});
