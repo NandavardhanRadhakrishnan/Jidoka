@@ -68,6 +68,15 @@ Source: the roster brainstorm (spec to follow under `docs/superpowers/specs/`).
 ## Small follow-ups — S
 
 - **Real overdue-invoice ledger source.** The dunning ladder is only a test fixture against a stub; the Xero/QuickBooks source and extension `config` storage (per-install thresholds like days overdue) are still unbuilt.
+- **Waiting-state edge cases** (from the final review of the `wait` step; none corrupts data, all are narrow):
+  - `skipOnboarding`, `reopenTask`, `confirmTaskType` and `resolveDuplicate(false)` can move a waiting task without cancelling its wait; the UI doesn't offer them in that state, only the API does. Call `cancelWait` or reject.
+  - A relevant reply that arrives while a draft is being sent, or while another ender is claiming the wait, is not acted on or audited; the wait then ends by timer or by a person.
+  - `settleRun` should stand down if the task is no longer `processing` (a person completing a task during a resumed run is overwritten; a resumed run that re-suspends can revive a wait on a completed task).
+  - A crash mid-resume leaves the task in `processing` with no wait row; there is no startup recovery for `processing` tasks.
+  - A bad `task.deadline` or a huge duration fails with a bare `RangeError`; throw a clear message (`src/rule/duration.ts`).
+  - Wait outputs that collide with other steps' outputs or reserved context keys (`wait`, `handoff`, `ruleLog`, `error`) are not flagged by `validateReferences`.
+  - `wakeDueWaits` resumes due waits one at a time; resume in parallel up to the agent concurrency limit.
+  - The rule editor gives no inline hint when a `wait` can never end (the server rejects it at save); `insertWait` stamps `started_at` from the wall clock, not `deps.now`.
 - **Sort lanes by priority.** Lanes are ordered newest first; priority doesn't affect order.
 - **Audit log viewer.** `GET /api/audit?taskId=` exists; there is no screen for it.
 - **Un-dismiss.** A wrongly dismissed task has no "re-triage" button; it only comes back if its source item changes.
