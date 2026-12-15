@@ -175,4 +175,12 @@ export const MIGRATIONS: string[] = [
   // The cursor contract's tables, replaced by source_items / source_polls.
   `DROP TABLE IF EXISTS source_state`,
   `DROP TABLE IF EXISTS merged_source_items`,
+  `CREATE TABLE IF NOT EXISTS task_waits (
+     task_id TEXT PRIMARY KEY,
+     rule_id TEXT NOT NULL,
+     suspended TEXT NOT NULL,
+     wake_at TEXT,
+     started_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS task_waits_wake ON task_waits (wake_at)`,
 ];

@@ -67,3 +67,14 @@ test("migrate drops the cursor and merged-item tables of the old polling contrac
   expect(names).not.toContain("source_state");
   expect(names).not.toContain("merged_source_items");
 });
+
+test("task_waits table and wake_at index exist and migrate() re-runs cleanly", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  migrate(db);
+  const names = (
+    db.query("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')").all() as { name: string }[]
+  ).map((r) => r.name);
+  expect(names).toContain("task_waits");
+  expect(names).toContain("task_waits_wake");
+});
