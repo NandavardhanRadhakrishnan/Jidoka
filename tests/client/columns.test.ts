@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { test, expect, describe } from "bun:test";
 import { STATE_LABEL, LANES, LANE_OF, filterByDateRange, groupByLane, daysUntil, deadlineUrgency, priorityBadge } from "../../src/client/columns";
 import type { Task, TaskState } from "../../src/domain/task";
 
@@ -111,4 +111,61 @@ test("a dismissed task settles, labelled as not relevant", () => {
 test("waiting has its own lane", () => {
   expect(LANE_OF.waiting).toBe("waiting");
   expect(groupByLane([task("w", "waiting")]).waiting).toHaveLength(1);
+});
+
+import { waitDueLabel } from "../../src/client/columns";
+
+describe("waitDueLabel", () => {
+  const now = Date.parse("2026-12-15T12:00:00.000Z");
+  const at = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const DAY = 24 * HOUR;
+
+  test("no wake time waits for a person", () => {
+    expect(waitDueLabel(null, now)).toEqual({ label: "until someone acts", overdue: false });
+  });
+  test("days ahead", () => {
+    expect(waitDueLabel(at(3 * DAY), now)).toEqual({ label: "due in 3d", overdue: false });
+  });
+  test("a day and a bit rounds up to whole days", () => {
+    expect(waitDueLabel(at(DAY + HOUR), now).label).toBe("due in 2d");
+  });
+  test("under a day rounds up to whole hours", () => {
+    expect(waitDueLabel(at(90 * MIN), now).label).toBe("due in 2h");
+    expect(waitDueLabel(at(23 * HOUR + 30 * MIN), now).label).toBe("due in 24h");
+  });
+  test("under an hour shows minutes, rounded up", () => {
+    expect(waitDueLabel(at(20 * MIN + 1000), now).label).toBe("due in 21m");
+  });
+  test("overdue is flagged and floors to the largest whole unit", () => {
+    expect(waitDueLabel(at(-5 * HOUR), now)).toEqual({ label: "overdue by 5h", overdue: true });
+    expect(waitDueLabel(at(-5 * HOUR - 20 * MIN), now).label).toBe("overdue by 5h");
+    expect(waitDueLabel(at(-2 * DAY), now).label).toBe("overdue by 2d");
+    expect(waitDueLabel(at(-20 * MIN), now).label).toBe("overdue by 20m");
+  });
+  test("just past the wake time still reads as overdue", () => {
+    expect(waitDueLabel(at(-1000), now)).toEqual({ label: "overdue by 1m", overdue: true });
+  });
+  test("an unparseable date is treated as no deadline", () => {
+    expect(waitDueLabel("garbage", now)).toEqual({ label: "until someone acts", overdue: false });
+  });
+});
+
+import { readContextWait } from "../../src/client/columns";
+
+describe("readContextWait", () => {
+  test("reads a well-formed wait", () => {
+    expect(readContextWait({ wait: { who: "Acme", note: "n", wakeAt: "2026-01-01T00:00:00.000Z", endsOn: ["human", "x"] } })).toEqual({
+      who: "Acme",
+      note: "n",
+      wakeAt: "2026-01-01T00:00:00.000Z",
+      endsOn: ["human"],
+    });
+  });
+  test("null for absent or malformed", () => {
+    expect(readContextWait({})).toBeNull();
+    expect(readContextWait({ wait: "x" })).toBeNull();
+    expect(readContextWait({ wait: { who: 3 } })).toBeNull();
+  });
 });

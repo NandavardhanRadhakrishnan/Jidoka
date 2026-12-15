@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { Task } from "../domain/task";
 import type { TypeWithRules } from "./api";
-import { LANES, filterByDateRange, groupByLane, STATE_LABEL, taskAge, daysUntil, deadlineUrgency, priorityBadge } from "./columns";
+import { LANES, filterByDateRange, groupByLane, STATE_LABEL, taskAge, daysUntil, deadlineUrgency, priorityBadge, readContextWait, waitDueLabel } from "./columns";
 import { matchesQuery } from "./search";
 import { Icon, sourceIcon } from "./icons";
 
-function laneTone(lane: "needs" | "running" | "settled", failed: boolean): string {
+function laneTone(lane: "needs" | "running" | "waiting" | "settled", failed: boolean): string {
   if (lane === "needs") return failed ? "var(--color-accent-800)" : "var(--color-accent)";
-  if (lane === "running") return "var(--color-neutral-800)";
+  if (lane === "running" || lane === "waiting") return "var(--color-neutral-800)";
   return "var(--color-neutral-500)";
 }
 
@@ -40,7 +40,9 @@ function TaskCard({
       ? "needs"
       : task.state === "done" || task.state === "failed" || task.state === "dismissed"
         ? "settled"
-        : "running",
+        : task.state === "waiting"
+          ? "waiting"
+          : "running",
     task.state === "failed",
   );
   const type = task.typeId ? types.find((t) => t.id === task.typeId) : undefined;
@@ -53,6 +55,8 @@ function TaskCard({
     .filter(Boolean)
     .slice(-1)[0];
   const dedupCandidate = task.dedupCandidateId ? allTasks.find((t) => t.id === task.dedupCandidateId) : undefined;
+  const wait = task.state === "waiting" ? readContextWait(task.context) : null;
+  const waitDue = wait ? waitDueLabel(wait.wakeAt, Date.now()) : null;
   const dedupRationale = typeof task.context.dedupRationale === "string" ? task.context.dedupRationale : null;
 
   return (
@@ -90,6 +94,15 @@ function TaskCard({
             </span>
           )}
         </div>
+
+        {wait && waitDue && (
+          <div className="meta-row">
+            <span>
+              waiting on {wait.who} ·{" "}
+              <span className={waitDue.overdue ? "deadline-badge deadline-overdue" : undefined}>{waitDue.label}</span>
+            </span>
+          </div>
+        )}
 
         {task.state === "needs_type_confirmation" && !triaging && (
           <button className="btn btn-primary" style={{ alignSelf: "flex-start", padding: "5px 10px", fontSize: 12 }} onClick={() => setTriaging(true)}>
@@ -324,7 +337,7 @@ export function Board({
         const dateFiltered =
           lane.key === "settled" ? filterByDateRange(grouped[lane.key], settledFrom, settledTo) : grouped[lane.key];
         const laneTasks = dateFiltered.filter((t) => matchesQuery(t, searchQuery));
-        const tone = laneTone(lane.key === "waiting" ? "running" : lane.key, false);
+        const tone = laneTone(lane.key, false);
         return (
           <section key={lane.key} className="board-lane">
             <div className="board-lane-head" style={{ borderBottomColor: tone }}>

@@ -4,7 +4,7 @@ import type { Hint } from "../domain/hint";
 import { PRIORITIES, type Priority } from "../domain/priority";
 import { api, type HandoffTarget } from "./api";
 import { Handoff, openUrlTargets } from "./Handoff";
-import { daysUntil, deadlineUrgency, priorityBadge, taskAge } from "./columns";
+import { daysUntil, deadlineUrgency, priorityBadge, readContextWait, taskAge, waitDueLabel } from "./columns";
 import { Icon } from "./icons";
 import { SelectTrigger } from "./SelectTrigger";
 import { TaskPeople } from "./TaskPeople";
@@ -48,6 +48,7 @@ const INTERNAL_KEYS = new Set([
   "isFollowUp",
   "urgency",
   "priorityOverride",
+  "wait",
 ]);
 
 function kindBadgeLabel(type: string): string {
@@ -893,6 +894,42 @@ export function TaskDetail({
           )}
 
           {typeof task.context.error === "string" && <p className="error-text">Rule failed: {task.context.error}</p>}
+
+          {task.state === "waiting" &&
+            (() => {
+              const wait = readContextWait(task.context);
+              if (!wait) return null;
+              const due = waitDueLabel(wait.wakeAt, Date.now());
+              const ends = [
+                wait.wakeAt ? "the wake time passes" : null,
+                wait.endsOn.includes("reply") ? "a reply arrives" : null,
+                wait.endsOn.includes("human") ? "you mark it done" : null,
+              ].filter((e): e is string => e !== null);
+              return (
+                <section className="human-panel">
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                    <span className="label">Waiting on {wait.who}</span>
+                    <span className={due.overdue ? "deadline-badge deadline-overdue" : "mono"} style={{ fontSize: 12 }}>
+                      {due.label}
+                    </span>
+                  </div>
+                  {wait.note && <p style={{ fontSize: 13 }}>{wait.note}</p>}
+                  <p className="text-muted" style={{ fontSize: 12 }}>
+                    Ends when {ends.join(", or when ")}.
+                  </p>
+                  {wait.endsOn.includes("human") && (
+                    <button
+                      className="btn btn-primary"
+                      style={{ alignSelf: "flex-start" }}
+                      disabled={busy}
+                      onClick={() => void act(() => api.resumeWait(task.id))}
+                    >
+                      Done waiting
+                    </button>
+                  )}
+                </section>
+              );
+            })()}
 
           {task.state === "assigned_human" && (
             <section className="human-panel">

@@ -87,3 +87,45 @@ export function priorityBadge(priority: Priority): { label: string; cls: string 
   if (priority === "normal") return null;
   return { label: priority, cls: `priority-${priority}` };
 }
+
+/** How a wait's wake time reads on a card: "due in 3d", "overdue by 5h", or "until someone acts" with no timer. */
+export function waitDueLabel(wakeAt: string | null, nowMs: number): { label: string; overdue: boolean } {
+  const wakeMs = wakeAt === null ? NaN : new Date(wakeAt).getTime();
+  if (Number.isNaN(wakeMs)) return { label: "until someone acts", overdue: false };
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const DAY = 24 * HOUR;
+  const diff = wakeMs - nowMs;
+  if (diff >= 0) {
+    // Ahead: round up, so "due in 2h" never understates how long is left.
+    if (diff >= DAY) return { label: `due in ${Math.ceil(diff / DAY)}d`, overdue: false };
+    if (diff >= HOUR) return { label: `due in ${Math.ceil(diff / HOUR)}h`, overdue: false };
+    return { label: `due in ${Math.max(1, Math.ceil(diff / MIN))}m`, overdue: false };
+  }
+  // Past: round down to the largest whole unit, with a one-minute floor.
+  const late = -diff;
+  if (late >= DAY) return { label: `overdue by ${Math.floor(late / DAY)}d`, overdue: true };
+  if (late >= HOUR) return { label: `overdue by ${Math.floor(late / HOUR)}h`, overdue: true };
+  return { label: `overdue by ${Math.max(1, Math.floor(late / MIN))}m`, overdue: true };
+}
+
+export interface ContextWait {
+  who: string;
+  note: string | null;
+  wakeAt: string | null;
+  endsOn: ("reply" | "human")[];
+}
+
+/** The wait the orchestrator mirrors into `task.context.wait`; null when absent or malformed. */
+export function readContextWait(context: Record<string, unknown>): ContextWait | null {
+  const raw = context.wait;
+  if (typeof raw !== "object" || raw === null) return null;
+  const w = raw as Record<string, unknown>;
+  if (typeof w.who !== "string") return null;
+  return {
+    who: w.who,
+    note: typeof w.note === "string" && w.note ? w.note : null,
+    wakeAt: typeof w.wakeAt === "string" ? w.wakeAt : null,
+    endsOn: Array.isArray(w.endsOn) ? w.endsOn.filter((e): e is "reply" | "human" => e === "reply" || e === "human") : [],
+  };
+}

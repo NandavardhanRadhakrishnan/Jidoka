@@ -121,6 +121,15 @@ async function json<T>(input: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
+/** A task's open wait, as the server stores it. */
+export interface WaitInfo {
+  who: string;
+  note: string | null;
+  wakeAt: string | null;
+  endsOn: ("reply" | "human")[];
+  startedAt: string;
+}
+
 export const api = {
   tasks: () => json<{ tasks: Task[] }>("/api/tasks").then((r) => r.tasks),
   types: () => json<{ types: TypeWithRules[] }>("/api/types").then((r) => r.types),
@@ -171,6 +180,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ typeId }),
     }).then((r) => r.task),
+  getWait: (taskId: string) => json<{ wait: WaitInfo | null }>(`/api/tasks/${taskId}/wait`).then((r) => r.wait),
+  resumeWait: (taskId: string) =>
+    json<{ task: Task }>(`/api/tasks/${taskId}/wait/resume`, { method: "POST" }).then((r) => r.task),
   pickUp: (taskId: string) =>
     json<{ task: Task; handoff: HandoffTarget[]; canLaunchTerminal: boolean }>(
       `/api/tasks/${taskId}/pick-up`,

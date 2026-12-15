@@ -97,6 +97,8 @@ export function stepKindIcon(kind: string): string {
       return "tool";
     case "branch":
       return "branch";
+    case "wait":
+      return "calendar";
     default:
       return "ai";
   }

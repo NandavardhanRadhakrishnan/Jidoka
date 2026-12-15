@@ -18,8 +18,13 @@ function stepTitle(step: RuleStep): string {
     case "branch":
       return `Branch on ${step.on || "?"}`;
     case "wait":
-      return step.id;
+      return `Wait on ${step.who || "?"}`;
   }
+}
+
+function waitUntilText(step: Extract<RuleStep, { type: "wait" }>): string {
+  if (!step.until) return step.endsOn.length ? "until it is ended" : "no way to end";
+  return "after" in step.until ? `after ${step.until.after}` : `deadline ${step.until.deadlineOffset}`;
 }
 
 function stepDetail(step: RuleStep): string {
@@ -36,12 +41,12 @@ function stepDetail(step: RuleStep): string {
     case "branch":
       return `${Object.keys(step.cases).length} case(s)${step.default ? " + default" : ""}`;
     case "wait":
-      return step.id;
+      return step.note || waitUntilText(step);
   }
 }
 
 function stepOutput(step: RuleStep): string {
-  if (step.type === "ai" || step.type === "agent" || step.type === "mcp_tool") {
+  if (step.type === "ai" || step.type === "agent" || step.type === "mcp_tool" || step.type === "wait") {
     return step.output ? `→ context.${step.output}` : "";
   }
   return "";

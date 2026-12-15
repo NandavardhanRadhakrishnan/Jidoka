@@ -93,7 +93,7 @@ New audit kinds: `wait_started` (who, wake_at, endsOn), `wait_resumed` (outcome,
 
 ### Board
 
-- New column "Waiting", placed between "Assigned to AI" and "Assigned to human" in `src/client/columns.ts`.
+- New lane "Waiting", placed between "Running itself" and "Settled" in `src/client/columns.ts` (the board is four lanes: Needs you, Running itself, Waiting, Settled).
 - A card shows `waiting on <who> · due in 3d` or `waiting on <who>` for a human-only gate; a past-due wait (tick has not yet run, or the resume failed) shows as overdue.
 - Task detail shows the wait: who, note, due time, what can end it, and a "Done waiting" button when `human` is allowed.
 

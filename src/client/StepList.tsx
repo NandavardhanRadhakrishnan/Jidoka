@@ -30,7 +30,7 @@ function defaultStep(type: RuleStep["type"]): RuleStep {
   }
 }
 
-const STEP_TYPES: RuleStep["type"][] = ["ai", "agent", "mcp_tool", "branch", "assign", "call_rule"];
+const STEP_TYPES: RuleStep["type"][] = ["ai", "agent", "mcp_tool", "branch", "assign", "call_rule", "wait"];
 
 interface Ctx {
   models: ModelOption[];
@@ -436,6 +436,8 @@ function StepBox({
         </>
       )}
 
+      {step.type === "wait" && <WaitFields step={step} onChange={onChange} />}
+
       {step.type === "call_rule" && (
         <>
           <div className="field">
@@ -465,6 +467,70 @@ function StepBox({
         </>
       )}
     </div>
+  );
+}
+
+function WaitFields({ step, onChange }: { step: Extract<RuleStep, { type: "wait" }>; onChange: (step: RuleStep) => void }) {
+  const untilKind = !step.until ? "none" : "after" in step.until ? "after" : "deadlineOffset";
+  const untilValue = !step.until ? "" : "after" in step.until ? step.until.after : step.until.deadlineOffset;
+  function toggleEnd(end: "reply" | "human", checked: boolean) {
+    onChange({ ...step, endsOn: checked ? [...step.endsOn, end] : step.endsOn.filter((e) => e !== end) });
+  }
+  return (
+    <>
+      <div className="field">
+        <label>Waiting on</label>
+        <input className="input" value={step.who} placeholder="who or what the task is waiting for" onChange={(e) => onChange({ ...step, who: e.target.value })} />
+      </div>
+      <div className="field">
+        <label>Wake up</label>
+        <select
+          className="input"
+          value={untilKind}
+          onChange={(e) => {
+            const kind = e.target.value;
+            const { until: _until, ...rest } = step;
+            if (kind === "after") onChange({ ...rest, until: { after: untilValue } });
+            else if (kind === "deadlineOffset") onChange({ ...rest, until: { deadlineOffset: untilValue } });
+            else onChange(rest);
+          }}
+        >
+          <option value="none">never (only when something ends it)</option>
+          <option value="after">after a duration</option>
+          <option value="deadlineOffset">relative to the task deadline</option>
+        </select>
+        {untilKind !== "none" && (
+          <input
+            className="input mono"
+            value={untilValue}
+            placeholder={untilKind === "after" ? "e.g. 3d, 2h" : "e.g. -1d (a day before the deadline)"}
+            onChange={(e) => onChange({ ...step, until: untilKind === "after" ? { after: e.target.value } : { deadlineOffset: e.target.value } })}
+          />
+        )}
+      </div>
+      <div className="field">
+        <label>Ends early when</label>
+        <label className="tool-picker-row">
+          <input type="checkbox" checked={step.endsOn.includes("reply")} onChange={(e) => toggleEnd("reply", e.target.checked)} />
+          <span>a reply arrives</span>
+        </label>
+        <label className="tool-picker-row">
+          <input type="checkbox" checked={step.endsOn.includes("human")} onChange={(e) => toggleEnd("human", e.target.checked)} />
+          <span>a person marks it done</span>
+        </label>
+      </div>
+      <div className="field">
+        <label>Note</label>
+        <input className="input" value={step.note ?? ""} onChange={(e) => onChange({ ...step, note: e.target.value })} />
+      </div>
+      <div className="field">
+        <label>Output key</label>
+        <input className="input" value={step.output} onChange={(e) => onChange({ ...step, output: e.target.value })} />
+      </div>
+      <p className="text-muted" style={{ fontSize: 12 }}>
+        no model — logic
+      </p>
+    </>
   );
 }
 

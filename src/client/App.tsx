@@ -89,6 +89,7 @@ export function App() {
 
   const needsCount = tasks.filter((t) => LANE_OF[t.state] === "needs").length;
   const runningCount = tasks.filter((t) => LANE_OF[t.state] === "running").length;
+  const waitingCount = tasks.filter((t) => LANE_OF[t.state] === "waiting").length;
 
   async function confirmType(taskId: string, typeId: string) {
     await api.confirmType(taskId, typeId);
@@ -187,6 +188,7 @@ export function App() {
             <span className="board-summary">
               <span className="mono need-pill">{needsCount} need you</span>
               <span className="mono sub">{runningCount} running itself</span>
+              {waitingCount > 0 && <span className="mono sub">{waitingCount} waiting</span>}
             </span>
           )}
           {screen === "board" && (
