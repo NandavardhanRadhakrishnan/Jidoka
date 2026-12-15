@@ -1,7 +1,16 @@
 import type { AiProvider, ToolSpec } from "../ai/provider";
 import type { Assignee, Task } from "../domain/task";
-import type { AgentTaskSpec, HandoffTarget, RuleDefinition, RuleStep, ToolCall } from "../domain/rule";
+import type {
+  AgentTaskSpec,
+  HandoffTarget,
+  RuleDefinition,
+  RuleStep,
+  ToolCall,
+  WaitEnd,
+  WaitOutcome,
+} from "../domain/rule";
 import { createInProcessRunner, type AgentRunner } from "../agent/runner";
+import { computeWakeAt } from "./duration";
 import { renderInput, renderTemplate, type TemplateScope } from "./template";
 
 export type ToolCaller = (
@@ -29,6 +38,8 @@ export interface ExecutorDeps {
   /** The rule being run, so that a self-call is detected as a loop. */
   self?: { typeId: string; version: number; ruleId: string };
   getHints?: (ruleId: string, stepId: string) => string[];
+  /** Clock for `wait` wake times; defaults to `Date.now`. */
+  now?: () => number;
 }
 
 export interface StepLogEntry {
@@ -45,6 +56,38 @@ export interface RunResult {
   /** What a human should have open when they pick this task up. */
   handoff?: ResolvedHandoffTarget[];
   /** What the AI should do; set only when the rule assigned to "ai". */
+  agentTask?: ResolvedAgentTask;
+  /**
+   * Set when the run stopped at a `wait` step. The run is not finished:
+   * `assignee`/`handoff`/`agentTask` are only what had been set so far.
+   */
+  suspended?: SuspendedRun;
+}
+
+/**
+ * One level of the path to a suspended `wait`. `via` says how to descend from
+ * the step at `index`: `"case:<key>"` or `"default"` into a branch, or
+ * `"call:<typeId>@<version>"` into a called rule. The last frame has no `via`
+ * and points at the wait step itself.
+ */
+export interface CursorFrame {
+  index: number;
+  via?: string;
+}
+
+/** Everything needed to continue a run after its `wait` step ends. */
+export interface SuspendedRun {
+  cursor: CursorFrame[];
+  stepId: string;
+  output: string;
+  who: string;
+  note?: string;
+  wakeAt: string | null;
+  endsOn: WaitEnd[];
+  context: Record<string, unknown>;
+  log: StepLogEntry[];
+  assignee: Assignee | null;
+  handoff?: ResolvedHandoffTarget[];
   agentTask?: ResolvedAgentTask;
 }
 
@@ -163,6 +206,17 @@ interface RunState {
   stack: string[];
   handoff?: ResolvedHandoffTarget[];
   agentTask?: ResolvedAgentTask;
+  /** Set at a `wait`; each enclosing level prepends its frame to the cursor. */
+  suspended?: PendingWait;
+}
+
+type PendingWait = Omit<SuspendedRun, "context" | "log" | "assignee" | "handoff" | "agentTask">;
+
+/** Where a resumed run picks up, and what ended the wait. */
+interface ResumePoint {
+  cursor: CursorFrame[];
+  stepId: string;
+  outcome: WaitOutcome;
 }
 
 function scopeFor(task: Task, state: RunState): TemplateScope {
@@ -321,14 +375,95 @@ export async function rerunStep(
   return { context: patch, log };
 }
 
+/**
+ * Runs a called rule's steps with loop and depth checks. On resume the
+ * `call_rule` step was already logged by the original run, so it is not again.
+ */
+async function runCalledRule(
+  deps: ExecutorDeps,
+  step: Extract<RuleStep, { type: "call_rule" }>,
+  task: Task,
+  state: RunState,
+  resume?: ResumePoint,
+): Promise<void> {
+  const key = `${step.typeId}@${step.version}`;
+  if (state.stack.includes(key)) {
+    throw new Error(`rule loop detected: ${[...state.stack, key].join(" -> ")}`);
+  }
+  if (state.stack.length >= MAX_DEPTH) {
+    throw new Error(`rule nesting deeper than ${MAX_DEPTH}: ${state.stack.join(" -> ")}`);
+  }
+  const loaded = deps.loadRule(step.typeId, step.version);
+  if (!loaded) throw new Error(`called rule not found: ${key}`);
+  if (!resume) state.log.push({ stepId: step.id, type: step.type, output: key });
+  state.stack.push(key);
+  await runSteps(deps, loaded.definition.steps, task, state, loaded.id, resume);
+  state.stack.pop();
+}
+
+/**
+ * Re-enters the step a resume cursor frame points at: descends into the
+ * recorded branch case or called rule, or, at the last frame, ends the wait by
+ * writing its outcome. Steps before the cursor never re-run.
+ */
+async function resumeAt(
+  deps: ExecutorDeps,
+  steps: RuleStep[],
+  task: Task,
+  state: RunState,
+  owningRuleId: string,
+  resume: ResumePoint,
+): Promise<void> {
+  const [frame, ...rest] = resume.cursor;
+  if (!frame) throw new Error("resume cursor is empty");
+  const step = steps[frame.index];
+  if (!step) throw new Error(`resume cursor points past the end of the rule (index ${frame.index})`);
+  const mismatch = () =>
+    new Error(`resume cursor frame ${frame.via ?? "wait"} does not match ${step.type} step ${step.id}`);
+
+  if (frame.via === undefined) {
+    if (rest.length > 0 || step.type !== "wait" || step.id !== resume.stepId) {
+      throw new Error(`resume cursor does not point at wait step ${resume.stepId}`);
+    }
+    state.context[step.output] = resume.outcome;
+    state.log.push({ stepId: step.id, type: step.type, output: step.output });
+    return;
+  }
+
+  const inner: ResumePoint = { ...resume, cursor: rest };
+  if (frame.via.startsWith("case:")) {
+    const key = frame.via.slice("case:".length);
+    if (step.type !== "branch" || !Object.hasOwn(step.cases, key)) throw mismatch();
+    await runSteps(deps, step.cases[key]!, task, state, owningRuleId, inner);
+  } else if (frame.via === "default") {
+    if (step.type !== "branch" || !step.default) throw mismatch();
+    await runSteps(deps, step.default, task, state, owningRuleId, inner);
+  } else if (frame.via.startsWith("call:")) {
+    if (step.type !== "call_rule" || frame.via !== `call:${step.typeId}@${step.version}`) throw mismatch();
+    await runCalledRule(deps, step, task, state, inner);
+  } else {
+    throw mismatch();
+  }
+  if (state.suspended) state.suspended.cursor.unshift({ index: frame.index, via: frame.via });
+}
+
 async function runSteps(
   deps: ExecutorDeps,
   steps: RuleStep[],
   task: Task,
   state: RunState,
   owningRuleId: string,
+  resume?: ResumePoint,
 ): Promise<void> {
-  for (const step of steps) {
+  let start = 0;
+  if (resume) {
+    await resumeAt(deps, steps, task, state, owningRuleId, resume);
+    if (state.suspended) return;
+    start = resume.cursor[0]!.index + 1;
+  }
+
+  for (let index = start; index < steps.length; index++) {
+    const step = steps[index]!;
     const scope = scopeFor(task, state);
 
     switch (step.type) {
@@ -354,29 +489,67 @@ async function runSteps(
       case "branch": {
         const value = state.context[step.on];
         const key = typeof value === "string" ? value : JSON.stringify(value);
-        const chosen = step.cases[key] ?? step.default ?? [];
+        const caseSteps = step.cases[key];
+        const chosen = caseSteps ?? step.default ?? [];
         state.log.push({ stepId: step.id, type: step.type, output: key });
         await runSteps(deps, chosen, task, state, owningRuleId);
+        if (state.suspended) {
+          state.suspended.cursor.unshift({ index, via: caseSteps ? `case:${key}` : "default" });
+          return;
+        }
         break;
       }
       case "call_rule": {
-        const key = `${step.typeId}@${step.version}`;
-        if (state.stack.includes(key)) {
-          throw new Error(`rule loop detected: ${[...state.stack, key].join(" -> ")}`);
+        await runCalledRule(deps, step, task, state);
+        if (state.suspended) {
+          state.suspended.cursor.unshift({ index, via: `call:${step.typeId}@${step.version}` });
+          return;
         }
-        if (state.stack.length >= MAX_DEPTH) {
-          throw new Error(`rule nesting deeper than ${MAX_DEPTH}: ${state.stack.join(" -> ")}`);
-        }
-        const loaded = deps.loadRule(step.typeId, step.version);
-        if (!loaded) throw new Error(`called rule not found: ${key}`);
-        state.log.push({ stepId: step.id, type: step.type, output: key });
-        state.stack.push(key);
-        await runSteps(deps, loaded.definition.steps, task, state, loaded.id);
-        state.stack.pop();
         break;
+      }
+      case "wait": {
+        if (!step.until && !step.endsOn.includes("human")) {
+          throw new Error(`wait step ${step.id} can never end`);
+        }
+        const wakeAt = computeWakeAt(step.until, (deps.now ?? Date.now)(), task.deadline);
+        state.suspended = {
+          cursor: [{ index }],
+          stepId: step.id,
+          output: step.output,
+          who: renderTemplate(step.who, scope),
+          ...(step.note ? { note: renderTemplate(step.note, scope) } : {}),
+          wakeAt,
+          endsOn: [...step.endsOn],
+        };
+        return;
       }
     }
   }
+}
+
+function toResult(state: RunState): RunResult {
+  const result: RunResult = {
+    context: state.context,
+    assignee: state.assignee,
+    log: state.log,
+    ...(state.handoff ? { handoff: state.handoff } : {}),
+    ...(state.agentTask ? { agentTask: state.agentTask } : {}),
+  };
+  if (state.suspended) {
+    result.suspended = {
+      ...state.suspended,
+      context: state.context,
+      log: state.log,
+      assignee: state.assignee,
+      ...(state.handoff ? { handoff: state.handoff } : {}),
+      ...(state.agentTask ? { agentTask: state.agentTask } : {}),
+    };
+  }
+  return result;
+}
+
+function selfStack(deps: ExecutorDeps): string[] {
+  return deps.self ? [`${deps.self.typeId}@${deps.self.version}`] : [];
 }
 
 export async function runRule(
@@ -388,17 +561,43 @@ export async function runRule(
     context: { ...task.context },
     assignee: null,
     log: [],
-    stack: deps.self ? [`${deps.self.typeId}@${deps.self.version}`] : [],
+    stack: selfStack(deps),
   };
 
   const owningRuleId = deps.self?.ruleId ?? "";
   await runSteps(deps, definition.steps, task, state, owningRuleId);
 
-  return {
-    context: state.context,
-    assignee: state.assignee,
-    log: state.log,
-    ...(state.handoff ? { handoff: state.handoff } : {}),
-    ...(state.agentTask ? { agentTask: state.agentTask } : {}),
+  return toResult(state);
+}
+
+/**
+ * Continues a run that stopped at a `wait`, from the step after it. `definition`
+ * must be the same rule version the run suspended in. The call stack is rebuilt
+ * from `deps.self` and, as the cursor is walked, each `call:` frame — so loop
+ * detection and the nesting limit apply exactly as in an uninterrupted run.
+ */
+export async function resumeRule(
+  deps: ExecutorDeps,
+  definition: RuleDefinition,
+  task: Task,
+  suspended: SuspendedRun,
+  outcome: WaitOutcome,
+): Promise<RunResult> {
+  const state: RunState = {
+    context: { ...suspended.context },
+    assignee: suspended.assignee,
+    log: [...suspended.log],
+    stack: selfStack(deps),
+    ...(suspended.handoff ? { handoff: suspended.handoff } : {}),
+    ...(suspended.agentTask ? { agentTask: suspended.agentTask } : {}),
   };
+
+  const owningRuleId = deps.self?.ruleId ?? "";
+  await runSteps(deps, definition.steps, task, state, owningRuleId, {
+    cursor: suspended.cursor,
+    stepId: suspended.stepId,
+    outcome,
+  });
+
+  return toResult(state);
 }
