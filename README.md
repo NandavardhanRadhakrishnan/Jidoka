@@ -64,6 +64,51 @@ Set `JIDOKA_TERMINAL` to launch commands instead of just copying them, e.g.
 > matched by label, and only in a visible terminal; there is no endpoint that runs
 > an arbitrary string, and nothing runs without a click.
 
+## Waiting: the `wait` step
+
+A rule normally runs start to finish in one pass. A `wait` step pauses it: the
+task moves to the **Waiting** lane on the board (card: `waiting on <who> · due in 3d`,
+or overdue once the due time has passed), and the rule continues from the next
+step when the wait ends.
+
+```json
+{ "id": "w1", "type": "wait", "output": "reply_state",
+  "who": "{{task.title}}", "until": { "after": "3d" },
+  "endsOn": ["reply", "human"], "note": "waiting for payment" }
+```
+
+| Field | Meaning |
+|---|---|
+| `who` | Label shown on the card; templated like other step text |
+| `until` | Optional timer: `{ "after": "3d" }` (from now) or `{ "deadlineOffset": "+31d" }` (from the task's `deadline`; a task with no deadline fails the run). Durations are `<n>m`, `h` or `d`, plain elapsed time |
+| `endsOn` | `reply` (a relevant change on the source item), `human` (a person clicks **Done waiting**), or both; may be empty when `until` is set |
+| `note` | Shown on the card and in the task detail |
+| `output` | Context key that receives the outcome |
+
+Every wait needs `until` or `human`, so it always ends. The outcome is one of
+`replied`, `done` (a human ended it) or `timed_out` (the timer ran out), whichever
+comes first. Branch on it like any other value, then end every branch on `assign`:
+
+```json
+{ "id": "by-outcome", "type": "branch", "on": "reply_state",
+  "cases": {
+    "replied":   [{ "id": "a1", "type": "assign", "to": "human", "note": "Customer replied" }],
+    "timed_out": [{ "id": "a2", "type": "assign", "to": "human", "note": "ESCALATION: no reply" }]
+  } }
+```
+
+**Dunning ladder** (task `deadline` = the invoice due date): `wait` with
+`{ "deadlineOffset": "+31d" }` → `mcp_tool` that sends the reminder → `wait` with
+`{ "deadlineOffset": "+61d" }` and `endsOn: ["reply"]` → `branch` on the second
+outcome → `assign` to a human, with an escalation note on `timed_out`. The reminder
+is sent exactly once; a reply before day 61 skips straight to the human. The runnable
+version is `tests/rule/dunning.fixture.ts`.
+
+A tick runs every 60 seconds and at startup and resumes every wait whose time has
+come. Waits are stored in the database, so they survive a restart, and waits that
+came due while Jidoka was down wake at the next start. A waiting task runs the rule
+version it started on, not one activated since.
+
 ## Credentials and signing in
 
 Four ways to authenticate, checked in this order:

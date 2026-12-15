@@ -8,14 +8,13 @@ Size key: **S** = a bounded build, no design questions · **M** = one focused de
 
 ## Next up
 
-### 1. Waiting state, scheduled re-checks, SLAs and escalation — L
+### 1. Waiting state, scheduled re-checks, SLAs and escalation — L — built
+
+Built 2026-12-15: spec `docs/superpowers/specs/2026-12-15-waiting-state-design.md`, plan `docs/superpowers/plans/2026-12-15-waiting-state.md`. The original problem statement follows.
 
 Real playbooks run on time and on other people: act, wait for someone, resume on their reply or on a deadline, escalate if neither comes. Jidoka today handles each item in a single pass.
 
-- **Waiting state.** Task threads already resume a task when its source changes, but there is no visible "waiting on X" state, no record of *who* is being waited on, and no timeout when nobody replies. Research basis: HR case pause states (awaiting employee 5 days, vendor 10, manager 3, an effective date), AP chasing requesters, small firms waiting on an accountant or PEO.
-- **Scheduled re-checks.** `deadline` is extracted at triage, but nothing re-evaluates a task as time passes. Needed for dunning ladders (31/61/91 days overdue), SLA escalation at 25/50/75/100%, and "chase if no reply in N days". Needs a timer in the poller or orchestrator.
-- **Open questions:** do clocks live on the type (an SLA), inside the rule (a "wait until reply or N days" step), or both? How is a ladder expressed in the rule format? How do timers interact with task threads and the relevance check? What does "waiting on X" look like on the board?
-- **Good first test case:** payment chasing from an overdue-invoice ledger source (Xero/QuickBooks). That needs extension `config` storage (see Extension system) for per-install thresholds like days overdue.
+The `wait` step covers the waiting state, timers and the dunning ladder. Not built: type-level SLA clocks (escalate at 25/50/75/100%), a layer that could sit on top of `wait`.
 
 Evidence: `reports/Office work task types and playbooks.md`, section "Real playbooks run on clocks, approvals and other people".
 
@@ -68,6 +67,7 @@ Source: the roster brainstorm (spec to follow under `docs/superpowers/specs/`).
 
 ## Small follow-ups — S
 
+- **Real overdue-invoice ledger source.** The dunning ladder is only a test fixture against a stub; the Xero/QuickBooks source and extension `config` storage (per-install thresholds like days overdue) are still unbuilt.
 - **Sort lanes by priority.** Lanes are ordered newest first; priority doesn't affect order.
 - **Audit log viewer.** `GET /api/audit?taskId=` exists; there is no screen for it.
 - **Un-dismiss.** A wrongly dismissed task has no "re-triage" button; it only comes back if its source item changes.

@@ -10,6 +10,7 @@ import type { RuleDefinition, RuleStep } from "../src/domain/rule";
 import type { Task } from "../src/domain/task";
 import type { AiProvider } from "../src/ai/provider";
 import type { SourceItem } from "../src/sources/types";
+import { dunningRule, DUNNING_DEADLINE } from "./rule/dunning.fixture";
 import {
   runRuleForTask,
   resumeWait,
@@ -502,4 +503,72 @@ test("a resumed run may suspend again at a later wait", async () => {
   expect(again.state).toBe("waiting");
   expect(getWait(db, task.id)?.suspended.stepId).toBe("w2");
   expect(again.context.outcome).toBe("timed_out");
+});
+
+// --- dunning ladder, end to end on an injected clock ---
+
+const D0 = Date.parse(`${DUNNING_DEADLINE}T00:00:00.000Z`);
+
+function dunningTask(db: Db) {
+  const h = harness(db, [RELEVANT]);
+  const type = insertTaskType(db, { name: "Overdue invoice", description: "d" });
+  activateRule(db, insertRule(db, { typeId: type.id, definition: dunningRule }).id);
+  const task = updateTask(db, insertTask(db, sample).id, { typeId: type.id, deadline: DUNNING_DEADLINE });
+  h.app.now = () => D0;
+  return { ...h, task };
+}
+
+test("dunning ladder: chase at +31d, reply before +61d resumes as replied, chase called once", async () => {
+  const db = freshDb();
+  const { app, task, calls } = dunningTask(db);
+
+  const started = await runRuleForTask(app, task);
+  expect(started.state).toBe("waiting");
+  expect(getWait(db, task.id)?.wakeAt).toBe(new Date(D0 + 31 * DAY).toISOString());
+
+  expect(await wakeDueWaits(app, D0 + 31 * DAY - 1)).toBe(0);
+  expect(calls).toHaveLength(0);
+
+  app.now = () => D0 + 31 * DAY;
+  expect(await wakeDueWaits(app, D0 + 31 * DAY)).toBe(1);
+  expect(calls.map((c) => c.tool)).toEqual(["send_reminder"]);
+  expect(getTask(db, task.id)?.state).toBe("waiting");
+  expect(getWait(db, task.id)?.wakeAt).toBe(new Date(D0 + 61 * DAY).toISOString());
+
+  // Nothing between the two rungs.
+  expect(await wakeDueWaits(app, D0 + 61 * DAY - 1)).toBe(0);
+
+  app.now = () => D0 + 40 * DAY;
+  updateTask(db, task.id, { body: "Paid yesterday" });
+  const replied = await onTaskChanged(app, getTask(db, task.id)!, [newItem("m2")]);
+
+  expect(replied.state).toBe("assigned_human");
+  expect(replied.context.second).toBe("replied");
+  expect(replied.assignee).toBe("human");
+  expect(getWait(db, task.id)).toBeNull();
+  expect(await wakeDueWaits(app, D0 + 90 * DAY)).toBe(0);
+  expect(calls).toHaveLength(1);
+});
+
+test("dunning ladder: no reply by +61d resumes as timed_out with the escalation, chase called once", async () => {
+  const db = freshDb();
+  const { app, task, calls } = dunningTask(db);
+
+  await runRuleForTask(app, task);
+  expect(await wakeDueWaits(app, D0 + 31 * DAY - 1)).toBe(0);
+  expect(await wakeDueWaits(app, D0 + 31 * DAY)).toBe(1);
+  expect(getTask(db, task.id)?.state).toBe("waiting");
+
+  expect(await wakeDueWaits(app, D0 + 61 * DAY - 1)).toBe(0);
+  expect(await wakeDueWaits(app, D0 + 61 * DAY)).toBe(1);
+
+  const after = getTask(db, task.id)!;
+  expect(after.state).toBe("assigned_human");
+  expect(after.assignee).toBe("human");
+  expect(after.context.first).toBe("timed_out");
+  expect(after.context.second).toBe("timed_out");
+  expect(JSON.stringify(after.context)).toContain("ESCALATION");
+  expect(getWait(db, task.id)).toBeNull();
+  expect(calls).toHaveLength(1);
+  expect(audits(db, task.id, "wait_resumed").map((e) => e.data.outcome)).toEqual(["timed_out", "timed_out"]);
 });
