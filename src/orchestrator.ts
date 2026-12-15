@@ -28,12 +28,16 @@ import { assessReopenRelevance } from "./triage/reopenRelevance";
 import { checkForDuplicate } from "./dedup/dedup";
 import {
   runRule,
+  resumeRule,
   rerunStep as rerunRuleStep,
   type ResolvedAgentTask,
   type ResolvedHandoffTarget,
+  type RunResult,
   type StepLogEntry,
   type ToolCaller,
 } from "./rule/executor";
+import type { WaitOutcome } from "./domain/rule";
+import { claimWait, deleteWait, getWait, insertWait, listDueWaits } from "./repo/taskWaits";
 import { findDependentSteps } from "./rule/dependents";
 import { createInProcessRunner, type AgentRunner } from "./agent/runner";
 import { buildRule } from "./rule/builder";
@@ -47,6 +51,8 @@ export interface AppDeps {
   mcp: { listTools(): ToolSpec[]; callTool: ToolCaller };
   /** Backend for `agent` steps; the executor's in-process loop when unset. */
   runAgent?: AgentRunner;
+  /** Clock for `wait` wake times and due checks; `Date.now` when unset. */
+  now?: () => number;
 }
 
 function executorDepsForRule(deps: AppDeps, active: Rule) {
@@ -55,6 +61,7 @@ function executorDepsForRule(deps: AppDeps, active: Rule) {
     callTool: deps.mcp.callTool,
     listTools: () => deps.mcp.listTools(),
     ...(deps.runAgent ? { runAgent: deps.runAgent } : {}),
+    ...(deps.now ? { now: deps.now } : {}),
     loadRule: (typeId: string, version: number) => {
       const found = listRules(deps.db, typeId).find((p) => p.version === version);
       return found ? { id: found.id, definition: found.definition } : null;
@@ -354,8 +361,72 @@ export async function runRuleForTask(
     context: { isFollowUp: "false", ...carryPendingChange(deps, task.id, task.context) },
   });
 
+  return settleRun(deps, task, running, active, () =>
+    runRule(executorDepsForRule(deps, active), active.definition, running),
+  );
+}
+
+/**
+ * The second half of every rule run, fresh or resumed: lands the task where
+ * the result says, or in `failed` if the run threw. A run that stopped at a
+ * `wait` is persisted as a `task_waits` row and the task parks in `waiting`;
+ * nothing after the wait (assignee, handoff, AI completion) is final yet.
+ */
+async function settleRun(
+  deps: AppDeps,
+  task: Task,
+  running: Task,
+  active: Rule,
+  run: () => Promise<RunResult>,
+): Promise<Task> {
   try {
-    const result = await runRule(executorDepsForRule(deps, active), active.definition, running);
+    const result = await run();
+
+    if (result.suspended) {
+      const suspension = result.suspended;
+      const waiting = updateTask(deps.db, task.id, {
+        context: {
+          ...carryPendingChange(deps, task.id, result.context),
+          ruleLog: result.log,
+          ...(result.handoff ? { handoff: result.handoff } : {}),
+          // Shown on the board without another request; removed on resume.
+          wait: {
+            who: suspension.who,
+            note: suspension.note ?? null,
+            wakeAt: suspension.wakeAt,
+            endsOn: suspension.endsOn,
+          },
+        },
+        assignee: suspension.assignee,
+        state: "waiting",
+      });
+      insertWait(deps.db, { taskId: task.id, ruleId: active.id, suspended: suspension });
+      recordAudit(deps.db, {
+        kind: "rule_ran",
+        actor: "system",
+        taskId: task.id,
+        typeId: active.typeId,
+        ruleId: active.id,
+        data: {
+          version: active.version,
+          log: result.log,
+          assignee: suspension.assignee,
+          suspendedAt: suspension.stepId,
+          ...(result.handoff ? { handoff: result.handoff } : {}),
+        },
+      });
+      recordAudit(deps.db, {
+        kind: "wait_started",
+        actor: "system",
+        taskId: task.id,
+        typeId: active.typeId,
+        ruleId: active.id,
+        data: { who: suspension.who, wakeAt: suspension.wakeAt, endsOn: suspension.endsOn },
+      });
+      // A reply that arrived while the steps before the wait ran may be the
+      // one the wait is for.
+      return await drainQuietly(deps, waiting);
+    }
 
     const updated = updateTask(deps.db, task.id, {
       context: {
@@ -409,6 +480,108 @@ export async function runRuleForTask(
       context: { ...carryPendingChange(deps, task.id, running.context), error: message },
     });
   }
+}
+
+/**
+ * Ends a task's wait and continues its rule from the step after the `wait`.
+ * Ending is the atomic `claimWait`: whoever claims the row resumes, and
+ * everyone else (a second tick, a human click racing the timer) gets null and
+ * touches nothing. The rule is the version the run suspended in, loaded by id.
+ */
+export async function resumeWait(
+  deps: AppDeps,
+  taskId: string,
+  outcome: WaitOutcome,
+  actor: "timer" | "source" | "human",
+): Promise<Task | null> {
+  const wait = claimWait(deps.db, taskId);
+  if (!wait) return null;
+  const task = getTask(deps.db, taskId);
+  if (!task) return null;
+  if (task.state !== "waiting") {
+    // Only a stale row can get here (the task left `waiting` without its row
+    // being cancelled); resuming would clobber whatever the task is doing.
+    console.warn(`[orchestrator] dropped a wait on task ${taskId}, which is ${task.state}`);
+    return null;
+  }
+
+  recordAudit(deps.db, {
+    kind: "wait_resumed",
+    actor: actor === "human" ? "human" : "system",
+    taskId,
+    typeId: task.typeId,
+    ruleId: wait.ruleId,
+    data: { outcome, actor },
+  });
+
+  // The run continues from the suspension's context, but the task kept living
+  // while it waited: a human edited its drafts, a duplicate was merged into it,
+  // its priority was pinned. Those live values win over the snapshot.
+  const { wait: _wait, ruleLog: _ruleLog, pendingChange: _pending, ...live } = task.context;
+  const running = updateTask(deps.db, taskId, {
+    state: "processing",
+    context: carryPendingChange(deps, taskId, { ...wait.suspended.context, ...live }),
+  });
+
+  const rule = getRule(deps.db, wait.ruleId);
+  if (!rule) {
+    const message = `the rule this task was waiting in (${wait.ruleId}) no longer exists`;
+    recordAudit(deps.db, {
+      kind: "rule_ran",
+      actor: "system",
+      taskId,
+      typeId: task.typeId,
+      ruleId: wait.ruleId,
+      data: { error: message },
+    });
+    return updateTask(deps.db, taskId, {
+      state: "failed",
+      context: { ...carryPendingChange(deps, taskId, running.context), error: message },
+    });
+  }
+
+  // Drafts the rule handed off before the wait may have been edited since; the
+  // resumed run carries the edited ones, so its result does not overwrite them.
+  const liveHandoff = Array.isArray(live.handoff) ? (live.handoff as ResolvedHandoffTarget[]) : undefined;
+  const suspension = {
+    ...wait.suspended,
+    context: running.context,
+    ...(wait.suspended.handoff && liveHandoff ? { handoff: liveHandoff } : {}),
+  };
+  return settleRun(deps, task, running, rule, () =>
+    resumeRule(executorDepsForRule(deps, rule), rule.definition, running, suspension, outcome),
+  );
+}
+
+/**
+ * Resumes every wait whose timer has run out, as `timed_out`. Returns how many
+ * this call resumed; a wait another caller claimed first is not counted, and
+ * one that fails to resume is logged without stopping the rest.
+ */
+export async function wakeDueWaits(deps: AppDeps, nowMs?: number): Promise<number> {
+  const now = nowMs ?? (deps.now ?? Date.now)();
+  let resumed = 0;
+  for (const wait of listDueWaits(deps.db, new Date(now).toISOString())) {
+    try {
+      if (await resumeWait(deps, wait.taskId, "timed_out", "timer")) resumed += 1;
+    } catch (error) {
+      console.error(`[orchestrator] waking the wait on task ${wait.taskId} failed:`, error);
+    }
+  }
+  return resumed;
+}
+
+/** Deletes a task's wait, if it has one, when the task is closed some other way. */
+function cancelWait(deps: AppDeps, task: Task, reason: string): boolean {
+  if (!deleteWait(deps.db, task.id)) return false;
+  recordAudit(deps.db, {
+    kind: "wait_cancelled",
+    actor: "human",
+    taskId: task.id,
+    typeId: task.typeId,
+    data: { reason },
+  });
+  return true;
 }
 
 /**
@@ -620,11 +793,14 @@ export function completeTask(deps: AppDeps, taskId: string, note?: string): Task
     typeId: task.typeId,
     data: { note: note?.trim() || null },
   });
+  // Closing a waiting task by hand ends its wait for good.
+  cancelWait(deps, task, "completed");
+  const { wait: _wait, ...openContext } = task.context;
 
   const completed = updateTask(deps.db, taskId, {
     state: "done",
     context: {
-      ...task.context,
+      ...openContext,
       completedAt: new Date().toISOString(),
       ...(note?.trim() ? { completionNote: note.trim() } : {}),
     },
@@ -700,6 +876,7 @@ export async function onTaskChanged(deps: AppDeps, task: Task, newItems: SourceI
   // Decide on the stored row, not the caller's snapshot: the task may have
   // moved on (or gained a pending change) since the snapshot was taken.
   task = getTask(deps.db, task.id) ?? task;
+  if (task.state === "waiting") return onWaitingTaskChanged(deps, task, newItems);
   if (DEFER_CHANGE_STATES.has(task.state)) {
     const taskId = task.id;
     const fallbackSource = task.sourceId;
@@ -770,6 +947,43 @@ export async function onTaskChanged(deps: AppDeps, task: Task, newItems: SourceI
   return runRuleForTask(deps, reopened);
 }
 
+/**
+ * A change on a waiting task never reopens it. If its wait ends on a reply and
+ * the change is relevant, the wait ends as `replied` (the poller has already
+ * refreshed the task's content); otherwise it is recorded and the task keeps
+ * waiting.
+ */
+async function onWaitingTaskChanged(deps: AppDeps, task: Task, newItems: SourceItem[]): Promise<Task> {
+  const skip = (reason: string | null): Task => {
+    recordAudit(deps.db, {
+      kind: "reopen_skipped",
+      actor: "system",
+      taskId: task.id,
+      typeId: task.typeId,
+      data: { keys: newItems.map((item) => item.key), reason, waiting: true },
+    });
+    return task;
+  };
+
+  const wait = getWait(deps.db, task.id);
+  if (!wait || !wait.endsOn.includes("reply")) return skip("this wait does not end on a reply");
+
+  const type = task.typeId ? getTaskType(deps.db, task.typeId) : null;
+  if (type) {
+    const identity = getResolvedIdentity(deps.db, task.sourceId);
+    const verdict = await assessReopenRelevance(deps.provider, task, type, newItems, identity);
+    if (!verdict.relevant) return skip(verdict.reason ?? null);
+  }
+
+  const resumed = await resumeWait(deps, task.id, "replied", "source");
+  if (resumed) return resumed;
+  // Something else ended the wait during the relevance check; the change is
+  // followed up from wherever the task is now.
+  const current = getTask(deps.db, task.id);
+  if (!current) return task;
+  return current.state === "waiting" ? current : onTaskChanged(deps, current, newItems);
+}
+
 /** Runs the change flow once for a change that was deferred while the task
  *  was busy, now that it sits in a state the flow runs from. A no-op
  *  otherwise. Entries with no item row left are skipped. The flag is cleared
@@ -779,7 +993,9 @@ export async function drainPendingChange(deps: AppDeps, task: Task): Promise<Tas
   const current = getTask(deps.db, task.id);
   if (!current) return task;
   const entries = pendingEntries(current.context);
-  if (!entries.length || !REOPENABLE_STATES.has(current.state)) return current;
+  // A waiting task isn't reopenable, but a change deferred while its rule ran
+  // up to the wait can still be the reply that ends it (see onTaskChanged).
+  if (!entries.length || !(REOPENABLE_STATES.has(current.state) || current.state === "waiting")) return current;
 
   const { pendingChange: _pending, ...context } = current.context;
   const cleared = updateTask(deps.db, current.id, { context });
@@ -885,6 +1101,8 @@ export function mergeTasks(deps: AppDeps, duplicateTaskId: string, intoTaskId: s
   // item from coming back as a new task, and send a later reply on the
   // merged-away conversation to the surviving one.
   repointTask(deps.db, duplicate.id, target.id);
+  // A wait on the duplicate goes with it; the surviving task keeps its own.
+  cancelWait(deps, duplicate, "merged");
   deleteTask(deps.db, duplicate.id);
   if (carried.length) drainInBackground(deps, updated);
   return updated;
