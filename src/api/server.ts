@@ -9,11 +9,13 @@ import { getTaskType, listTaskTypes, mergeTaskType, updateTaskType } from "../re
 import { getActiveRule, getRule, insertRule, listRules } from "../repo/rules";
 import { deleteHint, insertHint, listHintsForRule, listHintsForStep } from "../repo/hints";
 import { listAudit, recordAudit } from "../repo/audit";
+import { getWait } from "../repo/taskWaits";
 import {
   activateTypeRule,
   completeTask,
   confirmTaskType,
   reopenTask,
+  resumeWait,
   onboardType,
   onTaskIngested,
   skipOnboarding,
@@ -141,6 +143,31 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     const id = c.req.param("id");
     if (!getTask(deps.db, id)) return c.json({ error: "unknown task" }, 404);
     return c.json({ task: reopenTask(deps, id) });
+  });
+
+  app.get("/api/tasks/:id/wait", (c) => {
+    const id = c.req.param("id");
+    if (!getTask(deps.db, id)) return c.json({ error: "unknown task" }, 404);
+    const wait = getWait(deps.db, id);
+    return c.json({
+      wait: wait
+        ? { who: wait.who, note: wait.note, wakeAt: wait.wakeAt, endsOn: wait.endsOn, startedAt: wait.startedAt }
+        : null,
+    });
+  });
+
+  app.post("/api/tasks/:id/wait/resume", async (c) => {
+    const id = c.req.param("id");
+    if (!getTask(deps.db, id)) return c.json({ error: "unknown task" }, 404);
+    const wait = getWait(deps.db, id);
+    if (!wait) return c.json({ error: "task is not waiting" }, 409);
+    if (!wait.endsOn.includes("human")) {
+      return c.json({ error: "this wait can only end by reply or time" }, 409);
+    }
+    const task = await resumeWait(deps, id, "done", "human");
+    // Another resume (a reply, the timer) claimed it between the check and here.
+    if (!task) return c.json({ error: "task is not waiting" }, 409);
+    return c.json({ task });
   });
 
   app.post("/api/tasks/:id/priority", async (c) => {

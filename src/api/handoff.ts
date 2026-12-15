@@ -232,7 +232,7 @@ export function createHandoffRoutes(deps: HandoffDeps): Hono {
 
     const task = getTask(deps.db, id);
     if (!task) return c.json({ error: "unknown task" }, 404);
-    if (task.state !== "assigned_human") {
+    if (task.state !== "assigned_human" && task.state !== "waiting") {
       return c.json({ error: `task is ${task.state}, not waiting on a person` }, 409);
     }
 
@@ -301,7 +301,7 @@ export function createHandoffRoutes(deps: HandoffDeps): Hono {
     const handoff = taskHandoff(deps.db, id) ?? [];
     const allSent = handoff.every((t) => t.kind !== "draft" || !t.send || t.send.status === "sent");
     const result =
-      applied && allSent && fresh?.state === "assigned_human"
+      applied && allSent && (fresh?.state === "assigned_human" || fresh?.state === "waiting")
         ? completeTask(appDeps, id, `sent via ${call.server}${TOOL_SEPARATOR}${call.tool}`)
         : fresh;
     return c.json({ task: result, handoff });

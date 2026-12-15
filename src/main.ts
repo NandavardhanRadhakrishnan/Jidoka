@@ -21,6 +21,7 @@ import { startPoller, type PollHooks } from "./sources/poller";
 import { loadEnabledExtensionSources } from "./extensions/runtime";
 import { getSettings } from "./repo/settings";
 import { purgeExpiredAudit } from "./repo/audit";
+import { startWaitTicker } from "./waitTicker";
 
 /** The ingestion hooks shared by the background poller and the extension routes. */
 function makePollHooks(deps: AppDeps): PollHooks {
@@ -188,6 +189,7 @@ if (import.meta.main) {
     app.config.pollIntervalMs,
     () => loadEnabledExtensionSources(app.deps.db, app.config.extensionsDir, app.vault),
   );
+  startWaitTicker(app.deps);
   console.warn("No static sources configured — add a task from the board, or install an extension");
 
   // Retention is read live from settings each run, so changing it in the

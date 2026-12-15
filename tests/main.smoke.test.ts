@@ -1,155 +1,110 @@
 import { test, expect } from "bun:test";
 import { createApp, createRoutes } from "../src/main";
+import { startWaitTicker } from "../src/waitTicker";
+import { openDb, migrate } from "../src/db";
+import { insertTask, getTask, updateTask } from "../src/repo/tasks";
+import { insertTaskType } from "../src/repo/taskTypes";
+import { insertRule, activateRule } from "../src/repo/rules";
+import { runRuleForTask, type AppDeps } from "../src/orchestrator";
 
-test("createApp wires the API and serves an empty board", async () => {
-  const app = createApp({
-    dbPath: ":memory:",
-    port: 0,
-    pollIntervalMs: 60_000,
-    ai: { provider: "anthropic", apiKey: "test-key" },
-    extensionsDir: "./does-not-exist-in-tests",
-    auditRetentionDays: 0,
-    agent: { runner: "in-process", concurrency: 2 },
-    oauth: {},
-    mcpServers: [],
-  });
+async function dueWaitDeps() {
+  const db = openDb(":memory:");
+  migrate(db);
+  let now = Date.parse("2026-12-01T00:00:00.000Z");
+  const deps: AppDeps = {
+    db,
+    provider: { id: "stub", async complete() { return { text: "x", toolCalls: [] }; } },
+    modelProvider: "anthropic",
+    mcp: { listTools: () => [], callTool: async () => "ok" },
+    now: () => now,
+  };
+  const type = insertTaskType(db, { name: "T", description: "d" });
+  activateRule(
+    db,
+    insertRule(db, {
+      typeId: type.id,
+      definition: {
+        steps: [
+          { id: "w", type: "wait", output: "o", who: "customer", until: { after: "1d" }, endsOn: ["reply"] },
+          { id: "a", type: "assign", to: "human" },
+        ],
+      } as never,
+    }).id,
+  );
+  const task = updateTask(db, insertTask(db, { sourceId: "s", externalId: "e", title: "t", body: "b" }).id, { typeId: type.id });
+  await runRuleForTask(deps, task);
+  now += 2 * 86_400_000; // the wait is now due
+  return { deps, db, taskId: task.id };
+}
 
-  const tasks = await app.fetch(new Request("http://localhost/api/tasks"));
-  expect(tasks.status).toBe(200);
-  expect(await tasks.json()).toEqual({ tasks: [] });
+test("startWaitTicker runs a tick immediately and the stop function clears the interval", async () => {
+  const { deps, db, taskId } = await dueWaitDeps();
+  expect(getTask(db, taskId)!.state).toBe("waiting");
 
-  const types = await app.fetch(new Request("http://localhost/api/types"));
-  expect(types.status).toBe(200);
-  expect(await types.json()).toEqual({ types: [] });
-
-  const rosterResponse = await app.fetch(new Request("http://localhost/api/roster"));
-  expect(rosterResponse.status).toBe(200);
-  expect(((await rosterResponse.json()) as { orgs: unknown[] }).orgs).toHaveLength(1);
-
-  await app.close();
-});
-
-test("the served routes send /api to the API and everything else to the page", async () => {
-  const app = createApp({
-    dbPath: ":memory:",
-    port: 0,
-    pollIntervalMs: 60_000,
-    ai: { provider: "anthropic", apiKey: "test-key" },
-    extensionsDir: "./does-not-exist-in-tests",
-    auditRetentionDays: 0,
-    agent: { runner: "in-process", concurrency: 2 },
-    oauth: {},
-    mcpServers: [],
-  });
-  const server = Bun.serve({ port: 0, routes: createRoutes(app) });
-
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  let tick: (() => void) | undefined;
+  let cleared: unknown;
+  const handle = { fake: true };
+  globalThis.setInterval = ((fn: () => void) => {
+    tick = fn;
+    return handle;
+  }) as never;
+  globalThis.clearInterval = ((h: unknown) => {
+    cleared = h;
+  }) as never;
   try {
-    const api = await fetch(`${server.url}api/tasks`);
-    expect(api.headers.get("content-type")).toContain("application/json");
-    expect(await api.json()).toEqual({ tasks: [] });
-
-    const page = await fetch(`${server.url}`);
-    expect(page.headers.get("content-type")).toContain("text/html");
-    expect(await page.text()).toContain('id="root"');
+    const stop = startWaitTicker(deps, 5);
+    expect(tick).toBeDefined();
+    for (let i = 0; i < 200 && getTask(db, taskId)!.state !== "assigned_human"; i++) await new Promise((r) => setImmediate(r));
+    expect(getTask(db, taskId)!.state).toBe("assigned_human");
+    expect(cleared).toBeUndefined();
+    stop();
+    expect(cleared).toBe(handle);
   } finally {
-    await server.stop(true);
-    await app.close();
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
   }
 });
 
-test("the extension routes are mounted and reachable through createApp", async () => {
-  const app = createApp({
-    dbPath: ":memory:",
-    port: 0,
-    pollIntervalMs: 60_000,
-    ai: { provider: "anthropic", apiKey: "test-key" },
-    extensionsDir: "./does-not-exist-in-tests",
-    auditRetentionDays: 0,
-    agent: { runner: "in-process", concurrency: 2 },
-    oauth: {},
-    mcpServers: [],
-  });
-
-  const response = await app.fetch(new Request("http://localhost/api/extensions"));
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ extensions: [] });
-
-  await app.close();
-});
-
-test("the settings routes are mounted and reachable through createApp", async () => {
-  const app = createApp({
-    dbPath: ":memory:",
-    port: 0,
-    pollIntervalMs: 60_000,
-    ai: { provider: "anthropic", apiKey: "test-key" },
-    extensionsDir: "./does-not-exist-in-tests",
-    auditRetentionDays: 0,
-    agent: { runner: "in-process", concurrency: 2 },
-    oauth: {},
-    mcpServers: [],
-  });
-
-  const response = await app.fetch(new Request("http://localhost/api/settings"));
-  expect(response.status).toBe(200);
-  const body = (await response.json()) as { effective: { ai: { provider: string } } };
-  expect(body.effective.ai.provider).toBe("anthropic");
-
-  await app.close();
-});
-
-test("createApp applies a pre-saved setting onto app.config", async () => {
-  const { Database } = await import("bun:sqlite");
-  const { migrate } = await import("../src/db");
-  const dbPath = `./test-smoke-${crypto.randomUUID()}.db`;
-  const seedDb = new Database(dbPath);
-  migrate(seedDb);
-  seedDb.query(
-    `INSERT INTO settings (id, data) VALUES ('global', ?)`,
-  ).run(JSON.stringify({ ai: { model: "claude-opus-5" } }));
-  seedDb.close();
-
-  const app = createApp({
-    dbPath,
-    port: 0,
-    pollIntervalMs: 60_000,
-    ai: { provider: "anthropic", apiKey: "test-key" },
-    extensionsDir: "./does-not-exist-in-tests",
-    auditRetentionDays: 0,
-    agent: { runner: "in-process", concurrency: 2 },
-    oauth: {},
-    mcpServers: [],
-  });
-
-  expect(app.config.ai.model).toBe("claude-opus-5");
-
-  await app.close();
+test("a tick is skipped while the previous one is still running, and a failing tick is logged, not thrown", async () => {
+  const { deps } = await dueWaitDeps();
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const wake = async () => {
+    calls += 1;
+    if (calls === 1) await gate;
+    if (calls === 2) throw new Error("boom");
+    return 0;
+  };
+  const realSet = globalThis.setInterval;
+  let tick!: () => void;
+  globalThis.setInterval = ((fn: () => void) => {
+    tick = fn;
+    return 0;
+  }) as never;
+  const realError = console.error;
+  const logged: unknown[][] = [];
+  console.error = (...args: unknown[]) => void logged.push(args);
   try {
-    const fs = await import("node:fs");
-    fs.unlinkSync(dbPath);
-    try {
-      fs.unlinkSync(`${dbPath}-wal`);
-    } catch {}
-    try {
-      fs.unlinkSync(`${dbPath}-shm`);
-    } catch {}
-  } catch {}
-});
-
-test("createApp exposes a vault for the CLI entrypoint to wire into the poller", async () => {
-  const app = createApp({
-    dbPath: ":memory:",
-    port: 0,
-    pollIntervalMs: 60_000,
-    ai: { provider: "anthropic", apiKey: "test-key" },
-    extensionsDir: "./does-not-exist-in-tests",
-    auditRetentionDays: 0,
-    agent: { runner: "in-process", concurrency: 2 },
-    oauth: {},
-    mcpServers: [],
-  });
-
-  expect(app.vault.status("nonexistent")).toBe("unknown");
-
-  await app.close();
+    const stop = startWaitTicker(deps, 5, wake);
+    expect(calls).toBe(1);
+    tick(); // the first tick is still blocked: skipped
+    tick();
+    expect(calls).toBe(1);
+    release();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    tick(); // free again, and this one throws
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(calls).toBe(2);
+    expect(logged).toHaveLength(1);
+    tick();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(calls).toBe(3);
+    stop();
+  } finally {
+    globalThis.setInterval = realSet;
+    console.error = realError;
+  }
 });

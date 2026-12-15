@@ -3,6 +3,7 @@ import { openDb, migrate } from "../../src/db";
 import { insertTask, updateTask } from "../../src/repo/tasks";
 import { createHandoffRoutes, parseLauncher, validateSendCall, recoverInterruptedSends } from "../../src/api/handoff";
 import { getTask } from "../../src/repo/tasks";
+import { insertWait, getWait } from "../../src/repo/taskWaits";
 import { insertTaskType } from "../../src/repo/taskTypes";
 import { insertRule, activateRule } from "../../src/repo/rules";
 import { RuleDefinitionSchema } from "../../src/domain/rule";
@@ -390,4 +391,41 @@ test("a blank edit is refused", async () => {
   const { post, handoff } = sendApp();
   expect((await post("draft", { label: "Reply", content: "   " }, "PUT")).status).toBe(400);
   expect(handoff()[0].content).toBe("Hello");
+});
+
+// ---- while the task is waiting ----
+
+test("a draft on a waiting task can be edited and sent, and the last send completes it and removes the wait", async () => {
+  const { post, postSend, calls, handoff, db, task } = sendApp();
+  updateTask(db, task.id, { state: "waiting" });
+  insertWait(db, {
+    taskId: task.id,
+    ruleId: "r",
+    suspended: { cursor: [], stepId: "w", output: "o", who: "customer", wakeAt: null, endsOn: ["human"], context: {}, log: [], assignee: null } as never,
+  });
+
+  expect((await post("draft", { label: "Reply", content: "Edited" }, "PUT")).status).toBe(200);
+  expect(handoff()[0].send.input).toEqual({ to: "a@b.c", body: "Edited" });
+
+  const res = await postSend("Reply");
+  expect(res.status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(getTask(db, task.id)!.state).toBe("done");
+  expect(getWait(db, task.id)).toBeNull();
+});
+
+test("a send on a waiting task with another draft still unsent leaves it waiting", async () => {
+  const { postSend, setHandoff, draft, db, task } = sendApp();
+  setHandoff([draft(), draft({}, "Second")]);
+  updateTask(db, task.id, { state: "waiting" });
+  await postSend("Reply");
+  expect(getTask(db, task.id)!.state).toBe("waiting");
+});
+
+test("a send on a task in another state says what state it is in", async () => {
+  const { postSend, db, task } = sendApp();
+  updateTask(db, task.id, { state: "processing" });
+  const res = await postSend("Reply");
+  expect(res.status).toBe(409);
+  expect(((await res.json()) as { error: string }).error).toBe("task is processing, not waiting on a person");
 });
