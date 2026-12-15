@@ -671,6 +671,13 @@ export function TaskDetail({
   );
   const [canLaunchTerminal, setCanLaunchTerminal] = useState(false);
 
+  // The board refreshes `task` while this drawer is open; a re-run can replace
+  // the handoff, so follow it rather than keep showing the first copy.
+  const storedHandoff = JSON.stringify(task.context.handoff ?? null);
+  useEffect(() => {
+    setHandoff((JSON.parse(storedHandoff) as HandoffTarget[] | null) ?? null);
+  }, [storedHandoff]);
+
   async function pickUp() {
     setBusy(true);
     setError(null);

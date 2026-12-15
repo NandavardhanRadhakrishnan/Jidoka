@@ -181,10 +181,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ label, content }),
     }),
-  sendDraft: (taskId: string, label: string) =>
+  /** `input` is the argument set the person reviewed; the server refuses if the stored draft differs. */
+  sendDraft: (taskId: string, label: string, input: Record<string, unknown>) =>
     json<{ task: Task; handoff: HandoffTarget[] }>(`/api/tasks/${taskId}/handoff/send`, {
       method: "POST",
-      body: JSON.stringify({ label }),
+      body: JSON.stringify({ label, input }),
     }),
   runCommand: (taskId: string, label: string) =>
     json<{ launched: string }>(`/api/tasks/${taskId}/run-command`, {

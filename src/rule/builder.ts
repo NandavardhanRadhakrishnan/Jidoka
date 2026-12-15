@@ -135,6 +135,17 @@ export function validateReferences(definition: RuleDefinition, tools: ToolSpec[]
       }
     }
 
+    if (step.type === "assign") {
+      for (const target of step.open ?? []) {
+        if (target.kind === "draft" && target.send) {
+          const name = `${target.send.server}${TOOL_SEPARATOR}${target.send.tool}`;
+          if (!available.has(name)) {
+            problems.push(`unknown tool "${target.send.server}/${target.send.tool}" in the send of draft "${target.label}" — it is not in the available tool list`);
+          }
+        }
+      }
+    }
+
     if (step.type === "agent") {
       for (const name of step.tools) {
         if (!available.has(name)) {

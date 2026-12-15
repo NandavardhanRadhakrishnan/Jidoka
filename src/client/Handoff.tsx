@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, type HandoffTarget } from "./api";
+import { useEffect, useState } from "react";
+import { api, ApiError, type HandoffTarget } from "./api";
 
 /**
  * The pick-up view: everything the human needs open, in one click. URLs open in
@@ -126,6 +126,8 @@ function SendableDraft({
 }) {
   const send = target.send!;
   const [text, setText] = useState(target.content);
+  // A new pass can replace this draft while the drawer is open; show what is stored.
+  useEffect(() => setText(target.content), [target.content]);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,6 +147,7 @@ function SendableDraft({
 
   async function review() {
     setError(null);
+    // Save first, so the confirmation shows what the server holds, not local text.
     if (await save()) setConfirming(true);
   }
 
@@ -152,7 +155,9 @@ function SendableDraft({
     setBusy(true);
     setError(null);
     try {
-      const result = await api.sendDraft(taskId, target.label);
+      // The server runs its own stored call; `send.input` is what this person
+      // reviewed, and the server refuses if the stored draft no longer matches.
+      const result = await api.sendDraft(taskId, target.label, send.input);
       onHandoffChange?.(result.handoff);
       setConfirming(false);
       await onTaskChanged?.();
@@ -160,12 +165,14 @@ function SendableDraft({
       const message = e instanceof Error ? e.message : String(e);
       setError(message);
       setConfirming(false);
-      // The server records a failed send on the draft, so a retry stays possible.
-      onHandoffChange?.(
-        targets.map((t) =>
-          t === target && t.kind === "draft" && t.send ? { ...t, send: { ...t.send, status: "failed", error: message } } : t,
-        ),
-      );
+      // Only a failed call is recorded on the draft (502); a refusal leaves it as it was.
+      if (e instanceof ApiError && e.status === 502) {
+        onHandoffChange?.(
+          targets.map((t) =>
+            t === target && t.kind === "draft" && t.send ? { ...t, send: { ...t.send, status: "failed", error: message } } : t,
+          ),
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -177,14 +184,23 @@ function SendableDraft({
         <span className="kind">draft</span>
         <span style={{ flex: 1, minWidth: 0 }}>{target.label}</span>
         <span className="mono" style={{ fontSize: 11 }}>
-          {send.status === "sent" ? `sent ${send.sentAt ?? ""}` : send.status === "sending" ? "sending…" : send.status === "failed" ? "failed" : "ready to send"}
+          {send.status === "sent" ? `sent ${send.sentAt ?? ""}` : send.status === "sending" ? "sendingâ€¦" : send.status === "failed" ? "failed" : "ready to send"}
         </span>
       </div>
-      <textarea className="input" rows={6} value={text} readOnly={locked} onChange={(e) => setText(e.target.value)} />
+      <textarea
+        className="input"
+        rows={6}
+        value={text}
+        readOnly={locked || confirming}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => {
+          if (!locked && !confirming) void save();
+        }}
+      />
       {confirming && !locked && (
         <div className="mono" style={{ fontSize: 11, display: "flex", flexDirection: "column", gap: 6 }}>
           <span>This will run {send.server}__{send.tool} with:</span>
-          <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify({ ...send.input, [send.bodyField]: text }, null, 2)}</pre>
+          <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify(send.input, null, 2)}</pre>
           <span style={{ display: "flex", gap: 8 }}>
             <button className="btn btn-primary" disabled={busy} onClick={() => void confirmSend()}>
               Confirm send

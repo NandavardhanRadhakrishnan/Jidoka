@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { buildRule } from "../../src/rule/builder";
+import { buildRule, validateReferences } from "../../src/rule/builder";
 import { RuleDefinitionSchema } from "../../src/domain/rule";
 import type { AiProvider } from "../../src/ai/provider";
 import type { TaskType } from "../../src/domain/taskType";
@@ -199,4 +199,26 @@ test("the builder prompt teaches the draft send block and when to use it", async
   expect(provider.prompts[0]).toContain('"send"');
   expect(provider.prompts[0]).toContain("bodyField");
   expect(provider.prompts[0]).toContain("approve");
+});
+
+test("validateReferences flags a draft send tool that is not in the available tool list", () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [
+      {
+        id: "s1",
+        type: "assign",
+        to: "human",
+        open: [
+          {
+            kind: "draft",
+            label: "Reply",
+            content: "x",
+            send: { server: "ghost", tool: "reply", input: {}, bodyField: "body" },
+          },
+        ],
+      },
+    ],
+  });
+  const problems = validateReferences(definition, [], []);
+  expect(problems.join("\n")).toContain("ghost/reply");
 });

@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { Database } from "bun:sqlite";
-import { getTask, updateTask } from "../repo/tasks";
+import { getTask, listTasks, updateTask } from "../repo/tasks";
 import type { ResolvedHandoffTarget, ResolvedSend } from "../rule/executor";
 import type { ToolCall } from "../domain/rule";
 import type { ToolSpec } from "../ai/provider";
@@ -36,6 +36,40 @@ export function validateSendCall(call: ToolCall, tools: ToolSpec[]): string | nu
     return value === undefined || value === null || value === "";
   });
   return missing.length ? `missing required argument(s): ${missing.join(", ")}` : null;
+}
+
+/** JSON with object keys sorted, so two equal inputs compare equal whatever their key order. */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * A send left in `sending` by a server that stopped mid-call can never finish.
+ * Marks each such draft failed with an unknown outcome, so the person sees it
+ * and decides whether to retry. Returns how many it recovered.
+ */
+export function recoverInterruptedSends(db: Database): number {
+  let recovered = 0;
+  for (const task of listTasks(db)) {
+    const handoff = task.context.handoff;
+    if (!Array.isArray(handoff)) continue;
+    let changed = false;
+    for (const target of handoff as ResolvedHandoffTarget[]) {
+      if (target.kind === "draft" && target.send?.status === "sending") {
+        target.send.status = "failed";
+        target.send.error = "outcome unknown: the server stopped while sending; check the destination before retrying";
+        changed = true;
+        recovered++;
+      }
+    }
+    if (changed) updateTask(db, task.id, { context: { ...task.context, handoff } });
+  }
+  return recovered;
 }
 
 type DraftWithSend = Extract<ResolvedHandoffTarget, { kind: "draft" }> & { send: ResolvedSend };
@@ -130,54 +164,81 @@ export function createHandoffRoutes(deps: HandoffDeps): Hono {
     return c.json({ launched: target.command });
   });
 
-  async function readLabel(c: Context, extra?: "content"): Promise<{ label: string; content?: string } | null> {
+  async function readBody(c: Context): Promise<Record<string, unknown> | null> {
     try {
-      const body = (await c.req.json()) as { label?: unknown; content?: unknown };
-      if (typeof body.label !== "string") return null;
-      if (extra === "content") {
-        if (typeof body.content !== "string") return null;
-        return { label: body.label, content: body.content };
-      }
-      return { label: body.label };
+      const body = (await c.req.json()) as unknown;
+      return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
     } catch {
       return null;
     }
   }
 
+  /**
+   * Reads the task fresh, applies `change` to the draft with this label, and
+   * writes back only that change onto the current context. There is no await
+   * between the read and the write, so edits and sends of other drafts that
+   * landed in the meantime are never overwritten with a stale copy.
+   */
+  function mutateDraft(
+    id: string,
+    label: string,
+    change: (draft: DraftWithSend) => boolean | void,
+  ): { handoff: ResolvedHandoffTarget[]; draft: DraftWithSend } | null {
+    const task = getTask(deps.db, id);
+    if (!task) return null;
+    const handoff = taskHandoff(deps.db, id) ?? [];
+    const draft = findSendDraft(handoff, label);
+    if (!draft) return null;
+    if (change(draft) === false) return null;
+    updateTask(deps.db, id, { context: { ...task.context, handoff } });
+    return { handoff, draft };
+  }
+
   app.put("/api/tasks/:id/handoff/draft", async (c) => {
     const id = c.req.param("id");
-    const task = getTask(deps.db, id);
-    if (!task) return c.json({ error: "unknown task" }, 404);
-    const input = await readLabel(c, "content");
-    if (!input) return c.json({ error: "label and content are required" }, 400);
+    if (!getTask(deps.db, id)) return c.json({ error: "unknown task" }, 404);
+    const body = await readBody(c);
+    if (!body || typeof body.label !== "string" || typeof body.content !== "string") {
+      return c.json({ error: "label and content are required" }, 400);
+    }
+    const { label, content } = body;
+    if (!content.trim()) return c.json({ error: "a draft cannot be empty" }, 400);
 
-    const handoff = taskHandoff(deps.db, id) ?? [];
-    const draft = findSendDraft(handoff, input.label);
-    if (!draft) return c.json({ error: "no sendable draft with that label on this task" }, 404);
-    if (draft.send.status === "sending" || draft.send.status === "sent") {
-      return c.json({ error: `draft is ${draft.send.status}` }, 409);
+    const current = findSendDraft(taskHandoff(deps.db, id) ?? [], label);
+    if (!current) return c.json({ error: "no sendable draft with that label on this task" }, 404);
+    if (current.send.status === "sending" || current.send.status === "sent") {
+      return c.json({ error: `draft is ${current.send.status}` }, 409);
     }
 
-    draft.content = input.content!;
-    draft.send.input = { ...draft.send.input, [draft.send.bodyField]: input.content };
-    updateTask(deps.db, id, { context: { ...task.context, handoff } });
-    return c.json({ handoff });
+    const result = mutateDraft(id, label, (draft) => {
+      draft.content = content;
+      draft.send.input = { ...draft.send.input, [draft.send.bodyField]: content };
+    });
+    return result ? c.json({ handoff: result.handoff }) : c.json({ error: "draft changed, try again" }, 409);
   });
 
   app.post("/api/tasks/:id/handoff/send", async (c) => {
     const id = c.req.param("id");
     const appDeps = deps.appDeps;
     if (!appDeps) return c.json({ error: "sending is not configured" }, 501);
+    // Only `label` picks the draft, and `input` is compared, never run: the call
+    // that executes is whatever is stored on the task.
+    const body = await readBody(c);
+    if (!body || typeof body.label !== "string") return c.json({ error: "label is required" }, 400);
+    if (!body.input || typeof body.input !== "object" || Array.isArray(body.input)) {
+      return c.json({ error: "input is required: the arguments the person reviewed" }, 400);
+    }
+    const label = body.label;
+
     const task = getTask(deps.db, id);
     if (!task) return c.json({ error: "unknown task" }, 404);
-    // Only `label` is read: the call to run is whatever is stored on the task.
-    const input = await readLabel(c);
-    if (!input) return c.json({ error: "label is required" }, 400);
+    if (task.state !== "assigned_human") {
+      return c.json({ error: `task is ${task.state}, not waiting on a person` }, 409);
+    }
 
-    const handoff = taskHandoff(deps.db, id) ?? [];
-    const draft = findSendDraft(handoff, input.label);
+    const draft = findSendDraft(taskHandoff(deps.db, id) ?? [], label);
     if (!draft) return c.json({ error: "no sendable draft with that label on this task" }, 404);
-    const { send } = draft;
+    const send = draft.send;
     if (send.status === "sending" || send.status === "sent") {
       return c.json({ error: `draft is already ${send.status}` }, 409);
     }
@@ -188,44 +249,62 @@ export function createHandoffRoutes(deps: HandoffDeps): Hono {
     }
     const invalid = validateSendCall(send, appDeps.mcp.listTools());
     if (invalid) return c.json({ error: invalid }, 422);
+    if (stableStringify(body.input) !== stableStringify(send.input)) {
+      return c.json({ error: "the draft changed since you reviewed it; review it again" }, 409);
+    }
 
     // Single-use guard: persist `sending` before the first await, so a second
     // request that arrives mid-call sees it and gets 409.
-    send.status = "sending";
-    delete send.error;
-    updateTask(deps.db, id, { context: { ...task.context, handoff } });
+    const call: ToolCall = { server: send.server, tool: send.tool, input: send.input };
+    mutateDraft(id, label, (d) => {
+      d.send.status = "sending";
+      delete d.send.error;
+    });
 
     const audit = {
       actor: "human" as const,
       taskId: id,
       typeId: task.typeId,
       ruleId: send.ruleId,
-      data: { server: send.server, tool: send.tool, label: draft.label },
+      data: { server: call.server, tool: call.tool, label },
     };
 
+    let outcome: { ok: true; output: string } | { ok: false; error: string };
     try {
-      const output = await appDeps.mcp.callTool(send.server, send.tool, send.input);
-      send.status = "sent";
-      send.sentAt = new Date().toISOString();
-      send.output = output;
+      outcome = { ok: true, output: await appDeps.mcp.callTool(call.server, call.tool, call.input) };
       recordAudit(deps.db, { kind: "handoff_sent", ...audit });
     } catch (error) {
-      send.status = "failed";
-      send.error = error instanceof Error ? error.message : String(error);
-      recordAudit(deps.db, { kind: "handoff_send_failed", ...audit, data: { ...audit.data, error: send.error } });
+      outcome = { ok: false, error: error instanceof Error ? error.message : String(error) };
+      recordAudit(deps.db, { kind: "handoff_send_failed", ...audit, data: { ...audit.data, error: outcome.error } });
     }
 
-    // Re-read: the task may have changed while the call was in flight.
-    const fresh = getTask(deps.db, id) ?? task;
-    updateTask(deps.db, id, { context: { ...fresh.context, handoff } });
+    // Record the result only if this very send is still the draft on the task:
+    // a rule re-run may have replaced it while the call was in flight, and a
+    // new pass must not be overwritten, nor closed, by an old send.
+    const applied = mutateDraft(id, label, (d) => {
+      if (d.send.status !== "sending") return false;
+      if (outcome.ok) {
+        d.send.status = "sent";
+        d.send.sentAt = new Date().toISOString();
+        d.send.output = outcome.output;
+      } else {
+        d.send.status = "failed";
+        d.send.error = outcome.error;
+      }
+    });
 
-    if (send.status === "failed") return c.json({ error: send.error, handoff }, 502);
+    if (!outcome.ok) {
+      return c.json({ error: outcome.error, ...(applied ? { handoff: applied.handoff } : {}) }, 502);
+    }
 
+    const fresh = getTask(deps.db, id);
+    const handoff = taskHandoff(deps.db, id) ?? [];
     const allSent = handoff.every((t) => t.kind !== "draft" || !t.send || t.send.status === "sent");
-    const updated = allSent
-      ? completeTask(appDeps, id, `sent via ${send.server}${TOOL_SEPARATOR}${send.tool}`)
-      : getTask(deps.db, id);
-    return c.json({ task: updated, handoff });
+    const result =
+      applied && allSent && fresh?.state === "assigned_human"
+        ? completeTask(appDeps, id, `sent via ${call.server}${TOOL_SEPARATOR}${call.tool}`)
+        : fresh;
+    return c.json({ task: result, handoff });
   });
 
   return app;

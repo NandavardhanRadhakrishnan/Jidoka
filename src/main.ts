@@ -7,7 +7,7 @@ import { createProvider, describeCredentials } from "./ai";
 import { McpManager } from "./mcp/manager";
 import { createServer } from "./api/server";
 import { createAuthRoutes, getValidAccessToken } from "./api/auth";
-import { createHandoffRoutes } from "./api/handoff";
+import { createHandoffRoutes, recoverInterruptedSends } from "./api/handoff";
 import { createSettingsRoutes } from "./api/settings";
 import { createVault, type Vault } from "./vault/vault";
 import { createExtensionRoutes } from "./api/extensions";
@@ -54,6 +54,7 @@ export interface App {
 export function createApp(baseConfig: Config): App {
   const db = openDb(baseConfig.dbPath);
   migrate(db);
+  recoverInterruptedSends(db);
   ensureRosterDefaults(db);
   const config = applySettings(baseConfig, getSettings(db));
 
