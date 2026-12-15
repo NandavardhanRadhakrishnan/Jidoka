@@ -192,3 +192,11 @@ test("a rebuild may change preserved steps that break the builder's current rule
 
   expect(provider.prompts[0]).toContain("unless a preserved step falls short of the Rules");
 });
+
+test("the builder prompt teaches the draft send block and when to use it", async () => {
+  const provider = scripted([valid]);
+  await buildRule(provider, { type, description: "Reply to the customer", tools: [], models: [] });
+  expect(provider.prompts[0]).toContain('"send"');
+  expect(provider.prompts[0]).toContain("bodyField");
+  expect(provider.prompts[0]).toContain("approve");
+});

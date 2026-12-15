@@ -19,7 +19,9 @@ Real playbooks run on time and on other people: act, wait for someone, resume on
 
 Evidence: `reports/Office work task types and playbooks.md`, section "Real playbooks run on clocks, approvals and other people".
 
-### 2. Approve-then-send handoff — M
+### 2. Approve-then-send handoff — M — built
+
+Built 2026-12-15: spec `docs/superpowers/specs/2026-12-15-approve-then-send-design.md`, plan `docs/superpowers/plans/2026-12-15-approve-then-send.md`. The original problem statement follows.
 
 A draft handoff gets a **Send** button whose click executes the MCP write Jidoka prepared — per-execution approval for external sends and anything that moves money. This adds to activation-time write-tool approval; it does not replace it. Open questions: the draft must carry a ready-to-run tool call with arguments; editing the draft must update those arguments; the call needs re-validating at click time in case the thread moved on.
 

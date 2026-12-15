@@ -26,6 +26,8 @@ Handoff targets (only on an assign to "human") are what the person should have i
 front of them when they pick the task up:
 - { "kind": "url", "label": "The email", "url": "{{task.url}}" }
 - { "kind": "draft", "label": "Suggested reply", "content": "{{context.reply}}" }
+- { "kind": "draft", "label": "Suggested reply", "content": "{{context.reply}}", "send": { "server": "<server>", "tool": "<tool>", "input": { "to": "{{task.metadata.from}}" }, "bodyField": "body" } }
+  A draft with "send" gets a Send button: the person edits the draft, approves the exact call, and only then does it run, once. "bodyField" names the input argument the draft text fills (do not repeat it in "input"). Use "send" only for a write someone should approve before it happens (an email reply, a comment, a payment), and only with a tool listed as available; a plain draft with no "send" is just text to copy.
 - { "kind": "session", "label": "Review conversation", "sessionId": "{{context.<agent step output>_session}}" }
 - { "kind": "command", "label": "Check out the PR", "command": "gh pr checkout 123" }
 

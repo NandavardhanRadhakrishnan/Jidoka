@@ -44,6 +44,12 @@ have in front of them. The `assign` step carries an `open` list:
   ] }
 ```
 
+A `draft` can also carry a prepared write: `"send": { "server", "tool", "input", "bodyField" }`.
+The person edits the draft (its text fills the `bodyField` argument), clicks **Send**, sees the exact
+call, and confirms; Jidoka runs it once and closes the task. Nothing is sent without that click.
+Its tool counts as a write tool at rule activation, and the server refuses to send if the tool is
+gone, a required argument is empty, or the rule was never activated.
+
 **Pick up** on the task opens the URLs in tabs, shows drafts to copy, and offers
 each command. A `session` target resolves to `claude --resume <id>` — the
 conversation an `agent` step already had, so a reviewer lands in a chat that has
