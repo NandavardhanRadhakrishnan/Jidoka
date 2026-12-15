@@ -10,10 +10,16 @@ export function Handoff({
   taskId,
   targets,
   canLaunchTerminal,
+  onHandoffChange,
+  onTaskChanged,
 }: {
   taskId: string;
   targets: HandoffTarget[];
   canLaunchTerminal: boolean;
+  /** Called with the server's updated targets after an edit or send. */
+  onHandoffChange?: (targets: HandoffTarget[]) => void;
+  /** Called after a successful send, which completes the task. */
+  onTaskChanged?: () => Promise<void>;
 }) {
   const [status, setStatus] = useState<string | null>(null);
 
@@ -40,7 +46,17 @@ export function Handoff({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      {targets.map((target, index) => (
+      {targets.map((target, index) =>
+        target.kind === "draft" && target.send ? (
+          <SendableDraft
+            key={`${target.label}-${index}`}
+            taskId={taskId}
+            target={target}
+            targets={targets}
+            onHandoffChange={onHandoffChange}
+            onTaskChanged={onTaskChanged}
+          />
+        ) : (
         <div key={`${target.label}-${index}`} className="handoff-target">
           <span className="kind">{target.kind}</span>
           <span style={{ flex: 1, minWidth: 0 }}>{target.label}</span>
@@ -70,7 +86,8 @@ export function Handoff({
             </span>
           )}
         </div>
-      ))}
+        ),
+      )}
       {status && (
         <p className="mono" style={{ fontSize: 11, color: "var(--color-neutral-700)", margin: 0 }}>
           {status}
@@ -85,4 +102,110 @@ export function openUrlTargets(targets: HandoffTarget[]): void {
   for (const target of targets) {
     if (target.kind === "url") window.open(target.url, "_blank", "noreferrer");
   }
+}
+
+type SendableTarget = Extract<HandoffTarget, { kind: "draft" }>;
+
+/**
+ * A draft carrying a prepared tool call: editable until sent, and sent only
+ * after the human has seen exactly which call and arguments will run. The
+ * server owns the truth; this only reflects `target.send.status`.
+ */
+function SendableDraft({
+  taskId,
+  target,
+  targets,
+  onHandoffChange,
+  onTaskChanged,
+}: {
+  taskId: string;
+  target: SendableTarget;
+  targets: HandoffTarget[];
+  onHandoffChange: ((targets: HandoffTarget[]) => void) | undefined;
+  onTaskChanged: (() => Promise<void>) | undefined;
+}) {
+  const send = target.send!;
+  const [text, setText] = useState(target.content);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const locked = send.status === "sent" || send.status === "sending";
+
+  async function save(): Promise<HandoffTarget[] | null> {
+    if (text === target.content) return targets;
+    try {
+      const result = await api.editDraft(taskId, target.label, text);
+      onHandoffChange?.(result.handoff);
+      return result.handoff;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return null;
+    }
+  }
+
+  async function review() {
+    setError(null);
+    if (await save()) setConfirming(true);
+  }
+
+  async function confirmSend() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.sendDraft(taskId, target.label);
+      onHandoffChange?.(result.handoff);
+      setConfirming(false);
+      await onTaskChanged?.();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      setError(message);
+      setConfirming(false);
+      // The server records a failed send on the draft, so a retry stays possible.
+      onHandoffChange?.(
+        targets.map((t) =>
+          t === target && t.kind === "draft" && t.send ? { ...t, send: { ...t.send, status: "failed", error: message } } : t,
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="handoff-target" style={{ flexDirection: "column", alignItems: "stretch" }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <span className="kind">draft</span>
+        <span style={{ flex: 1, minWidth: 0 }}>{target.label}</span>
+        <span className="mono" style={{ fontSize: 11 }}>
+          {send.status === "sent" ? `sent ${send.sentAt ?? ""}` : send.status === "sending" ? "sending…" : send.status === "failed" ? "failed" : "ready to send"}
+        </span>
+      </div>
+      <textarea className="input" rows={6} value={text} readOnly={locked} onChange={(e) => setText(e.target.value)} />
+      {confirming && !locked && (
+        <div className="mono" style={{ fontSize: 11, display: "flex", flexDirection: "column", gap: 6 }}>
+          <span>This will run {send.server}__{send.tool} with:</span>
+          <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify({ ...send.input, [send.bodyField]: text }, null, 2)}</pre>
+          <span style={{ display: "flex", gap: 8 }}>
+            <button className="btn btn-primary" disabled={busy} onClick={() => void confirmSend()}>
+              Confirm send
+            </button>
+            <button className="btn btn-secondary" disabled={busy} onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </span>
+        </div>
+      )}
+      {!confirming && !locked && (
+        <span style={{ display: "flex", gap: 8 }}>
+          <button className="btn btn-primary" disabled={busy} onClick={() => void review()}>
+            Send
+          </button>
+          <button className="btn btn-ghost" disabled={busy} onClick={() => void navigator.clipboard.writeText(text)}>
+            copy
+          </button>
+        </span>
+      )}
+      {(error || send.error) && !locked && <p className="error-text">{error ?? send.error}</p>}
+    </div>
+  );
 }

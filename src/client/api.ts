@@ -57,8 +57,19 @@ export interface SettingsPatch {
 
 export type HandoffTarget =
   | { kind: "url"; label: string; url: string }
-  | { kind: "draft"; label: string; content: string }
+  | { kind: "draft"; label: string; content: string; send?: DraftSend }
   | { kind: "command"; label: string; command: string };
+
+/** A prepared tool call on a draft; `status` is the server's record of how far it got. */
+export interface DraftSend {
+  server: string;
+  tool: string;
+  input: Record<string, unknown>;
+  bodyField: string;
+  status: "ready" | "sending" | "sent" | "failed";
+  sentAt?: string;
+  error?: string;
+}
 
 export interface AuthProviderStatus {
   id: string;
@@ -165,6 +176,16 @@ export const api = {
       `/api/tasks/${taskId}/pick-up`,
       { method: "POST" },
     ),
+  editDraft: (taskId: string, label: string, content: string) =>
+    json<{ handoff: HandoffTarget[] }>(`/api/tasks/${taskId}/handoff/draft`, {
+      method: "PUT",
+      body: JSON.stringify({ label, content }),
+    }),
+  sendDraft: (taskId: string, label: string) =>
+    json<{ task: Task; handoff: HandoffTarget[] }>(`/api/tasks/${taskId}/handoff/send`, {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    }),
   runCommand: (taskId: string, label: string) =>
     json<{ launched: string }>(`/api/tasks/${taskId}/run-command`, {
       method: "POST",

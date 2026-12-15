@@ -893,7 +893,7 @@ export function TaskDetail({
                 <span className="label">Yours to do</span>
                 <span style={{ fontSize: 12, color: "var(--color-neutral-800)" }}>prepared and waiting on you</span>
               </div>
-              {handoff && <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} />}
+              {handoff && <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />}
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <button className="btn btn-primary" disabled={busy} onClick={() => void pickUp()}>
                   {task.context.pickedUpAt ? "Open everything again" : "Pick up"}
