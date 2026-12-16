@@ -231,6 +231,7 @@ export function App() {
               onOnboard={(t) => setOnboardingTaskId(t.id)}
               onConfirmType={confirmType}
               onResolveDuplicate={resolveDuplicate}
+              onChanged={refresh}
               settledFrom={settledFrom}
               settledTo={settledTo}
               searchQuery={searchQuery}

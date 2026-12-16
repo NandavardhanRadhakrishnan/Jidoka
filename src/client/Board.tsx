@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Task } from "../domain/task";
-import type { TypeWithRules } from "./api";
-import { LANES, filterByDateRange, groupByLane, STATE_LABEL, taskAge, daysUntil, deadlineUrgency, priorityBadge, readContextWait, waitDueLabel } from "./columns";
+import { api, type TypeWithRules } from "./api";
+import { LANES, filterByDateRange, groupByLane, STATE_LABEL, taskAge, daysUntil, deadlineUrgency, priorityBadge, readContextWait, waitDueLabel, readChainProgress, readChainStop, chainTag } from "./columns";
 import { matchesQuery } from "./search";
 import { Icon, sourceIcon } from "./icons";
 
@@ -20,6 +20,7 @@ function TaskCard({
   onOnboard,
   onConfirmType,
   onResolveDuplicate,
+  onChanged,
 }: {
   task: Task;
   types: TypeWithRules[];
@@ -29,14 +30,17 @@ function TaskCard({
   onOnboard: () => void;
   onConfirmType: (typeId: string) => Promise<void>;
   onResolveDuplicate: (isDuplicate: boolean) => Promise<void>;
+  onChanged: () => void;
 }) {
+  const [chainError, setChainError] = useState<string | null>(null);
   const [triaging, setTriaging] = useState(false);
   const [busy, setBusy] = useState(false);
   const tone = laneTone(
     task.state === "needs_type_confirmation" ||
       task.state === "needs_onboarding" ||
       task.state === "needs_dedup_confirmation" ||
-      task.state === "assigned_human"
+      task.state === "assigned_human" ||
+      task.state === "chain_stopped"
       ? "needs"
       : task.state === "done" || task.state === "failed" || task.state === "dismissed"
         ? "settled"
@@ -57,6 +61,27 @@ function TaskCard({
   const dedupCandidate = task.dedupCandidateId ? allTasks.find((t) => t.id === task.dedupCandidateId) : undefined;
   const wait = task.state === "waiting" ? readContextWait(task.context) : null;
   const waitDue = wait ? waitDueLabel(wait.wakeAt, Date.now()) : null;
+  const chainProgress = task.state === "waiting" ? readChainProgress(task.context) : null;
+  const chainChild = chainProgress ? allTasks.find((t) => t.id === chainProgress.childTaskId) : undefined;
+  const chainStop = task.state === "chain_stopped" ? readChainStop(task.context) : null;
+  const tag = chainTag(task, allTasks);
+  const runChain = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setChainError(null);
+    try {
+      await action();
+      onChanged();
+    } catch (e) {
+      setChainError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const skipStep = () =>
+    runChain(async () => {
+      const first = await api.chainSkip(task.id);
+      if ("warn" in first && window.confirm(`${first.message}\n\nSkip anyway?`)) await api.chainSkip(task.id, true);
+    });
   const dedupRationale = typeof task.context.dedupRationale === "string" ? task.context.dedupRationale : null;
 
   return (
@@ -95,7 +120,49 @@ function TaskCard({
           )}
         </div>
 
-        {wait && waitDue && (
+        {tag && (
+          <button className="tag tag-neutral chain-tag" onClick={() => onOpenTask(allTasks.find((t) => t.id === tag.parentId)!)}>
+            {tag.label}
+          </button>
+        )}
+
+        {chainProgress && (
+          <>
+            <div className="chain-progress" role="img" aria-label={`step ${chainProgress.index} of ${chainProgress.total}`}>
+              {Array.from({ length: chainProgress.total }, (_, i) => (
+                <span key={i} className={`seg ${i + 1 < chainProgress.index ? "done" : i + 1 === chainProgress.index ? "current" : ""}`} />
+              ))}
+            </div>
+            <div className="meta-row">
+              <span>
+                waiting on {chainChild?.title ?? "next step"} · step {chainProgress.index} of {chainProgress.total}
+              </span>
+            </div>
+          </>
+        )}
+
+        {chainStop && (
+          <div className="triage">
+            <div className="triage-why">
+              Step {chainStop.index} of {chainStop.total} failed: {chainStop.title}
+            </div>
+            <div className="chain-stop-reason">{chainStop.reason}</div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="btn btn-primary" disabled={busy} onClick={() => runChain(() => api.chainRetry(task.id))}>
+                Retry
+              </button>
+              <button className="btn btn-secondary" disabled={busy} onClick={skipStep}>
+                Skip
+              </button>
+              <button className="btn btn-secondary" disabled={busy} onClick={() => runChain(() => api.chainAbandon(task.id))}>
+                Abandon
+              </button>
+            </div>
+            {chainError && <div className="chain-stop-reason">{chainError}</div>}
+          </div>
+        )}
+
+        {wait && waitDue && !chainProgress && (
           <div className="meta-row">
             <span>
               waiting on {wait.who} ·{" "}
@@ -315,6 +382,7 @@ export function Board({
   onOnboard,
   onConfirmType,
   onResolveDuplicate,
+  onChanged,
   settledFrom,
   settledTo,
   searchQuery,
@@ -325,6 +393,7 @@ export function Board({
   onOnboard: (task: Task) => void;
   onConfirmType: (taskId: string, typeId: string) => Promise<void>;
   onResolveDuplicate: (taskId: string, isDuplicate: boolean) => Promise<void>;
+  onChanged: () => void;
   settledFrom: string;
   settledTo: string;
   searchQuery: string;
@@ -361,6 +430,7 @@ export function Board({
                   onOnboard={() => onOnboard(task)}
                   onConfirmType={(typeId) => onConfirmType(task.id, typeId)}
                   onResolveDuplicate={(isDuplicate) => onResolveDuplicate(task.id, isDuplicate)}
+                  onChanged={onChanged}
                 />
               ))}
             </div>

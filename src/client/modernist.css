@@ -621,3 +621,11 @@ textarea.input { min-height: 90px; resize: vertical; }
 @media (max-width: 900px) {
   .people-screen { grid-template-columns: 1fr; }
 }
+
+/* Task chains: progress on a waiting parent, tag on a child, reason on a stopped chain. */
+.chain-progress { display: flex; gap: 2px; height: 4px; }
+.chain-progress .seg { flex: 1; background: var(--color-neutral-100); }
+.chain-progress .seg.done { background: var(--color-neutral-800); }
+.chain-progress .seg.current { background: var(--color-accent); }
+.chain-tag { align-self: flex-start; cursor: pointer; border: 0; font-family: inherit; }
+.chain-stop-reason { font-size: 11px; color: var(--color-neutral-700); overflow-wrap: anywhere; }
