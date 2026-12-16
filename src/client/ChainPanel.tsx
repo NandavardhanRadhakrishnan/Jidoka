@@ -3,7 +3,7 @@ import type { Task } from "../domain/task";
 import { splitToolName } from "../mcp/names";
 import { api, type ChainView, type TypeWithRules } from "./api";
 import { chainTag } from "./columns";
-import { chainStepView, writeToolsFromError } from "./chain";
+import { abandonConfirmText, chainStepView, writeToolsFromError } from "./chain";
 
 /** The "Save as type…" control of a one-off chain: an existing type, or a new one by name. */
 function SaveAsType({ taskId, onSaved }: { taskId: string; onSaved: () => void }) {
@@ -206,7 +206,13 @@ export function ChainPanel({
                 <button className="btn btn-secondary" disabled={busy} onClick={() => void skip()}>
                   Skip
                 </button>
-                <button className="btn btn-secondary" disabled={busy} onClick={() => void run(() => api.chainAbandon(task.id))}>
+                <button
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(abandonConfirmText(task.title))) void run(() => api.chainAbandon(task.id));
+                  }}
+                >
                   Abandon
                 </button>
               </div>

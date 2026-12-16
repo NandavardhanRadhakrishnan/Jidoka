@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { chainStepView, noteRequiredFor, noteLabelFor, spawnableTypes, earlierSpawnOutputs, writeToolsFromError, readChainProposal, moveItem, composeInputFromSteps, hasSpawnStep } from "../../src/client/chain";
+import { chainStepView, noteRequiredFor, noteLabelFor, spawnableTypes, earlierSpawnOutputs, writeToolsFromError, readChainProposal, moveItem, composeInputFromSteps, hasSpawnStep, parentStoppedOnTask, isLiveChainParent, abandonConfirmText } from "../../src/client/chain";
 import { ApiError } from "../../src/client/api";
 import type { Task } from "../../src/domain/task";
 import type { RuleStep } from "../../src/domain/rule";
@@ -47,7 +47,7 @@ describe("noteRequiredFor", () => {
 
   test("required for a human child the waiting parent is on, when a later step needs the result", () => {
     expect(noteRequiredFor(child, parent)).toBe(true);
-    expect(noteLabelFor(child)).toBe("Step 3 will use this");
+    expect(noteLabelFor(child)).toBe("A later step will use this");
   });
   test("not required when no later step needs it", () => {
     expect(noteRequiredFor({ ...child, chainStep: { ...step, needsResult: false } }, parent)).toBe(false);
@@ -60,6 +60,49 @@ describe("noteRequiredFor", () => {
   });
   test("not required for a task outside a chain", () => {
     expect(noteRequiredFor(task({}), undefined)).toBe(false);
+  });
+});
+
+describe("parentStoppedOnTask", () => {
+  const stop = { stepId: "s1", index: 2, total: 3, title: "Order laptop", reason: "out of stock" };
+  const parent = task({ id: "p", state: "chain_stopped", assignee: null, context: { chainStop: stop } });
+  const failed = task({ id: "c2", parentId: "p", state: "failed", chainStep: { ...step, attempt: 2 } });
+  const older = task({ id: "c1", parentId: "p", state: "failed", chainStep: { ...step, attempt: 1 } });
+
+  test("true for the failed child the stopped parent is stopped on (its latest attempt of that step)", () => {
+    expect(parentStoppedOnTask(failed, [parent, older, failed])).toBe(true);
+  });
+  test("false for an earlier attempt of the step, another step, or a parent that is not stopped", () => {
+    expect(parentStoppedOnTask(older, [parent, older, failed])).toBe(false);
+    const other = { ...failed, chainStep: { ...step, stepId: "s2", attempt: 1 } };
+    expect(parentStoppedOnTask(other, [parent, other])).toBe(false);
+    const waiting = { ...parent, state: "waiting" as const, context: {} };
+    expect(parentStoppedOnTask(failed, [waiting, failed])).toBe(false);
+  });
+  test("false when the parent is not on the board, or the task is outside a chain", () => {
+    expect(parentStoppedOnTask(failed, [failed])).toBe(false);
+    expect(parentStoppedOnTask(task({}), [parent])).toBe(false);
+  });
+});
+
+describe("isLiveChainParent", () => {
+  test("true for a chain parent waiting on a step, or stopped", () => {
+    expect(isLiveChainParent(task({ state: "waiting", context: { wait: { chain: { index: 1, total: 2, childTaskId: "c" } } } }))).toBe(true);
+    expect(isLiveChainParent(task({ state: "chain_stopped" }))).toBe(true);
+  });
+  test("false for an ordinary wait, or a task in any other state", () => {
+    expect(isLiveChainParent(task({ state: "waiting", context: { wait: { who: "Dana", endsOn: ["reply"] } } }))).toBe(false);
+    expect(isLiveChainParent(task({ state: "assigned_human" }))).toBe(false);
+    expect(isLiveChainParent(task({ state: "done", context: { wait: { chain: { index: 1, total: 2, childTaskId: "c" } } } }))).toBe(false);
+  });
+});
+
+describe("abandonConfirmText", () => {
+  test("names the chain and says what abandoning does and does not do", () => {
+    const text = abandonConfirmText("Onboard Dana");
+    expect(text).toContain("Onboard Dana");
+    expect(text).toMatch(/not yet started/i);
+    expect(text).toMatch(/nothing is rolled back/i);
   });
 });
 

@@ -1,7 +1,7 @@
 import type { Task } from "../domain/task";
 import type { RuleStep } from "../domain/rule";
 import { ApiError, type ChainSave, type ChainStepView } from "./api";
-import { readChainProgress } from "./columns";
+import { readChainProgress, readChainStop } from "./columns";
 
 /** Label and CSS class for one stepper entry. */
 export function chainStepView(status: ChainStepView["status"]): { label: string; cls: string } {
@@ -26,9 +26,40 @@ export function noteRequiredFor(task: Task, parent: Task | undefined): boolean {
   return readChainProgress(parent.context)?.childTaskId === task.id;
 }
 
-/** The note field's label: names the step that reads the note (indexes are 1-based). */
-export function noteLabelFor(task: Task): string {
-  return `Step ${(task.chainStep?.index ?? 0) + 1} will use this`;
+/**
+ * The note field's label. Which later step reads the note is not recorded (only
+ * that one does), so it names none; the server's error says the same.
+ */
+export function noteLabelFor(_task: Task): string {
+  return "A later step will use this";
+}
+
+/**
+ * Whether `task` is the step its chain parent stopped on: the parent is
+ * `chain_stopped` on this step and `task` is that step's latest attempt. The
+ * parent's Retry, Skip and Abandon are then the actions; completing the child
+ * by hand would change nothing (its result is never read).
+ */
+export function parentStoppedOnTask(task: Task, tasks: Task[]): boolean {
+  const step = task.chainStep;
+  if (!task.parentId || !step) return false;
+  const parent = tasks.find((t) => t.id === task.parentId);
+  if (!parent || parent.state !== "chain_stopped") return false;
+  if (readChainStop(parent.context)?.stepId !== step.stepId) return false;
+  const latest = Math.max(
+    ...tasks.filter((t) => t.parentId === task.parentId && t.chainStep?.stepId === step.stepId).map((t) => t.chainStep!.attempt),
+  );
+  return step.attempt >= latest;
+}
+
+/** A chain parent waiting on a step, or stopped: one that must not be merged away as a duplicate. */
+export function isLiveChainParent(task: Task): boolean {
+  return task.state === "chain_stopped" || (task.state === "waiting" && readChainProgress(task.context) !== null);
+}
+
+/** The confirm shown before abandoning a stopped chain. */
+export function abandonConfirmText(title: string): string {
+  return `Abandon the chain "${title}"?\n\nSteps not yet started will never be created. Finished steps stay as they are; nothing is rolled back.`;
 }
 
 /** A spawn step can only run a type that has an active rule. */

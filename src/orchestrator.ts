@@ -747,10 +747,14 @@ export function buildChainResult(child: Task): ChainResult {
   return { status: "done", ...(note ? { note } : {}), outputs, drafts };
 }
 
-/** Thrown when a human closes a chain child, whose result a later step uses, without a note. */
+/**
+ * Thrown when a human closes a chain child, whose result a later step uses,
+ * without a note. `stepIndex` is the child's own step; which later step reads
+ * the note is not recorded, so the message does not name one.
+ */
 export class ChainNoteRequired extends Error {
   constructor(readonly stepIndex: number) {
-    super(`Step ${stepIndex} will use this: write what you found`);
+    super("A later step will use this: write what you found");
     this.name = "ChainNoteRequired";
   }
 }
@@ -1151,6 +1155,12 @@ export function abandonChain(deps: AppDeps, parentId: string): Task {
   return dismissed;
 }
 
+/** The task's wait when it is a chain wait (parked on a step, running or stopped); null otherwise. */
+function chainWaitOf(deps: AppDeps, taskId: string): TaskWait | null {
+  const wait = getWait(deps.db, taskId);
+  return wait && (wait.childTaskId || wait.suspended.spawn) ? wait : null;
+}
+
 /** Deletes a task's wait, if it has one, when the task is closed some other way. */
 function cancelWait(deps: AppDeps, task: Task, reason: string): boolean {
   if (!deleteWait(deps.db, task.id)) return false;
@@ -1385,9 +1395,12 @@ export async function activateTypeRule(
   // request should be held open, so callers over HTTP process in the background
   // and watch the board for the tasks to move.
   if (options.background) {
-    void processWaitingTasks(deps, active).catch((error) => {
-      console.error(`[orchestrator] processing tasks for ${rule.typeId} failed:`, error);
-    });
+    // Tracked, so `settleBackgroundDrains` (tests, shutdown) waits for it.
+    runInBackground(
+      processWaitingTasks(deps, active).catch((error) => {
+        console.error(`[orchestrator] processing tasks for ${rule.typeId} failed:`, error);
+      }),
+    );
   } else {
     await processWaitingTasks(deps, active);
   }
@@ -1430,8 +1443,9 @@ const RUNNING_STATES = new Set<TaskState>(["processing", "waiting", "chain_stopp
  * Saves `def` as this task's own one-off chain and runs it. The rule has no
  * type (`ownerTaskId = taskId`, born active) and the task points at it with
  * `chainRuleId`. The type triage proposed for the task is removed, and the task
- * left without a type, only when nothing else holds on to it: it has no rules,
- * no other task has it, and the task is still `needs_onboarding`.
+ * left without a type, only when nothing else holds on to it: its rules are all
+ * drafts (deleted with it), no other task has it, and the task is still
+ * `needs_onboarding`.
  */
 export async function saveOneOffChain(
   deps: AppDeps,
@@ -1453,7 +1467,9 @@ export async function saveOneOffChain(
     const removedType =
       proposedTypeId !== null &&
       task.state === "needs_onboarding" &&
-      listRules(deps.db, proposedTypeId).length === 0 &&
+      // Drafts the builder left at onboarding go with the type (FK cascade);
+      // a rule that was ever activated keeps it.
+      listRules(deps.db, proposedTypeId).every((r) => r.status === "draft") &&
       !listTasks(deps.db).some((t) => t.id !== taskId && t.typeId === proposedTypeId);
     const { chainProposal: _spent, ...context } = task.context;
     const saved = updateTask(deps.db, taskId, {
@@ -1550,7 +1566,10 @@ export async function promoteChain(
       ? target.typeId
       : insertTaskType(deps.db, { name: target.name, description: target.description }).id;
   attachRuleToType(deps.db, rule.id, typeId);
+  // The type's queued needs_onboarding tasks run in the background, not inside
+  // the caller's (HTTP) request.
   const active = await activateTypeRule(deps, rule.id, {
+    background: true,
     acknowledgedWriteTools: options.acknowledgedWriteTools ?? [],
   });
 
@@ -1586,8 +1605,19 @@ export function completeTask(deps: AppDeps, taskId: string, note?: string): Task
     typeId: task.typeId,
     data: { note: note?.trim() || null },
   });
-  // Closing a waiting or chain-stopped task by hand ends its wait for good.
-  cancelWait(deps, task, "completed");
+  // Closing a waiting or chain-stopped task by hand ends its wait for good; for
+  // a chain parent that cancels the chain the same way abandoning it does.
+  const chainWait = chainWaitOf(deps, task.id);
+  if (cancelWait(deps, task, "completed") && chainWait) {
+    recordAudit(deps.db, {
+      kind: "chain_abandoned",
+      actor: "human",
+      taskId,
+      typeId: task.typeId,
+      ruleId: chainWait.ruleId,
+      data: { reason: "completed", childTaskId: chainWait.childTaskId, attempt: chainWait.attempt },
+    });
+  }
   const { wait: _wait, chainStop: _stop, ...openContext } = task.context;
 
   const completed = updateTask(deps.db, taskId, {
@@ -1670,7 +1700,9 @@ export async function onTaskChanged(deps: AppDeps, task: Task, newItems: SourceI
   // Decide on the stored row, not the caller's snapshot: the task may have
   // moved on (or gained a pending change) since the snapshot was taken.
   task = getTask(deps.db, task.id) ?? task;
-  if (task.state === "waiting") return onWaitingTaskChanged(deps, task, newItems);
+  // A stopped chain is a wait too: it ends only by the person's retry, skip or
+  // abandon, never by a change on the source.
+  if (task.state === "waiting" || task.state === "chain_stopped") return onWaitingTaskChanged(deps, task, newItems);
   if (DEFER_CHANGE_STATES.has(task.state)) {
     const taskId = task.id;
     const fallbackSource = task.sourceId;
@@ -1742,22 +1774,31 @@ export async function onTaskChanged(deps: AppDeps, task: Task, newItems: SourceI
 }
 
 /**
- * A change on a waiting task never reopens it. If its wait ends on a reply and
- * the change is relevant, the wait ends as `replied` (the poller has already
- * refreshed the task's content); otherwise it is recorded and the task keeps
- * waiting.
+ * A change on a waiting or chain-stopped task never reopens it. If its wait
+ * ends on a reply and the change is relevant, the wait ends as `replied` (the
+ * poller has already refreshed the task's content); otherwise it is recorded
+ * and the task keeps waiting. A stopped chain always keeps waiting for the
+ * person: nothing continues on its own after a failure.
  */
 async function onWaitingTaskChanged(deps: AppDeps, task: Task, newItems: SourceItem[]): Promise<Task> {
+  const stopped = task.state === "chain_stopped";
   const skip = (reason: string | null): Task => {
     recordAudit(deps.db, {
       kind: "reopen_skipped",
       actor: "system",
       taskId: task.id,
       typeId: task.typeId,
-      data: { keys: newItems.map((item) => item.key), reason, waiting: true },
+      data: {
+        keys: newItems.map((item) => item.key),
+        reason,
+        waiting: true,
+        ...(stopped ? { chainStopped: true } : {}),
+      },
     });
     return task;
   };
+
+  if (stopped) return skip("the chain is stopped: retry, skip or abandon it first");
 
   const wait = getWait(deps.db, task.id);
   if (!wait || !wait.endsOn.includes("reply")) return skip("this wait does not end on a reply");
@@ -1853,6 +1894,13 @@ export function mergeTasks(deps: AppDeps, duplicateTaskId: string, intoTaskId: s
     // clobbered right after the duplicate's row is already gone — losing the
     // only trace that the duplicate ever existed.
     throw new Error("mergeTasks: cannot merge while either task is currently processing");
+  }
+  if (chainWaitOf(deps, duplicate.id)) {
+    // Deleting it would orphan its steps' tasks, its one-off rule and its wait.
+    // Merging into a chain parent is fine: it survives, its wait untouched.
+    throw new Error(
+      "mergeTasks: this task is running a chain; finish, abandon or complete the chain before marking it a duplicate",
+    );
   }
 
   const record: MergedFromRecord = {

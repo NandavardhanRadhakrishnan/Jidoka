@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Task } from "../domain/task";
 import { api, type TypeWithRules } from "./api";
+import { abandonConfirmText } from "./chain";
 import { LANES, filterByDateRange, groupByLane, STATE_LABEL, taskAge, daysUntil, deadlineUrgency, priorityBadge, readContextWait, waitDueLabel, readChainProgress, readChainStop, chainTag } from "./columns";
 import { matchesQuery } from "./search";
 import { Icon, sourceIcon } from "./icons";
@@ -154,7 +155,13 @@ function TaskCard({
               <button className="btn btn-secondary" disabled={busy} onClick={skipStep}>
                 Skip
               </button>
-              <button className="btn btn-secondary" disabled={busy} onClick={() => runChain(() => api.chainAbandon(task.id))}>
+              <button
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm(abandonConfirmText(task.title))) void runChain(() => api.chainAbandon(task.id));
+                }}
+              >
                 Abandon
               </button>
             </div>

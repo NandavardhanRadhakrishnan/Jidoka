@@ -7,7 +7,7 @@ import { Handoff, openUrlTargets } from "./Handoff";
 import { daysUntil, deadlineUrgency, priorityBadge, readChainProgress, readContextWait, showsHandoff, taskAge, waitDueLabel } from "./columns";
 import { Icon } from "./icons";
 import { ChainPanel } from "./ChainPanel";
-import { noteLabelFor, noteRequiredFor, waitEndsText } from "./chain";
+import { isLiveChainParent, noteLabelFor, noteRequiredFor, parentStoppedOnTask, waitEndsText } from "./chain";
 import { SelectTrigger } from "./SelectTrigger";
 import { TaskPeople } from "./TaskPeople";
 
@@ -674,6 +674,9 @@ export function TaskDetail({
 }) {
   const [note, setNote] = useState("");
   const noteRequired = noteRequiredFor(task, allTasks.find((t) => t.id === task.parentId));
+  // The parent's Retry/Skip/Abandon act on this step; closing it here would be lost.
+  const stoppedOnThis = parentStoppedOnTask(task, allTasks);
+  const chainParentLive = isLiveChainParent(task);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<HandoffTarget[] | null>(
@@ -984,6 +987,10 @@ export function TaskDetail({
             <p className="text-muted">
               Triage judged this doesn&rsquo;t need your attention. If the source item changes, it is triaged again.
             </p>
+          ) : stoppedOnThis ? (
+            <p className="text-muted">
+              This step stopped its chain. Retry, skip or abandon it from the chain&rsquo;s task.
+            </p>
           ) : task.state !== "assigned_human" ? (
             <section className="drawer-section">
               <div className="field">
@@ -1001,8 +1008,14 @@ export function TaskDetail({
               <button
                 className="btn btn-secondary"
                 style={{ alignSelf: "flex-start" }}
-                disabled={task.state === "processing"}
-                title={task.state === "processing" ? "Can't merge away a task while its rule is running" : undefined}
+                disabled={task.state === "processing" || chainParentLive}
+                title={
+                  task.state === "processing"
+                    ? "Can't merge away a task while its rule is running"
+                    : chainParentLive
+                      ? "Can't merge away a task while its chain is running or stopped"
+                      : undefined
+                }
                 onClick={() => setDedupOpen(true)}
               >
                 Mark as duplicate of…

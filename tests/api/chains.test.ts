@@ -302,7 +302,7 @@ test("POST /api/chains starts a one-off chain or a type; 400 on invalid input", 
 
 // ---- complete, wait, rules ----
 
-test("complete without a note on a chain child whose result is used answers 400 naming the step", async () => {
+test("complete without a note on a chain child whose result is used answers 400 saying a later step uses it", async () => {
   const h = harness();
   const a = h.typeWithRule("Order laptop").type;
   const b = h.typeWithRule("Create account").type;
@@ -317,8 +317,18 @@ test("complete without a note on a chain child whose result is used answers 400 
 
   const res = await h.req(`/api/tasks/${child.id}/complete`, "POST", {});
   expect(res.status).toBe(400);
-  expect(res.json.error).toContain("Step 1");
+  expect(res.json.error).toBe("A later step will use this: write what you found");
   expect(getTask(h.db, child.id)!.state).not.toBe("done");
+});
+
+test("mark-duplicate on a waiting chain parent answers 409 and deletes nothing", async () => {
+  const c = await runningChain(2);
+  const other = insertTask(c.db, { ...sample, externalId: "other" });
+  const res = await c.req(`/api/tasks/${c.parent.id}/mark-duplicate`, "POST", { ofTaskId: other.id });
+  expect(res.status).toBe(409);
+  expect(res.json.error).toMatch(/chain/);
+  expect(getTask(c.db, c.parent.id)?.state).toBe("waiting");
+  expect(listChildren(c.db, c.parent.id)).toHaveLength(1);
 });
 
 test("GET wait includes the chain from the parent's context", async () => {
