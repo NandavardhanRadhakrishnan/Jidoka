@@ -74,6 +74,19 @@ Source: the roster brainstorm (spec to follow under `docs/superpowers/specs/`).
   - Saving a chain as a type: retrying after a write-tool acknowledgement error creates extra rule versions, and the typed description is ignored when clicking *Use this chain*.
   - A spawn inside a called rule can miss the required-note check; compose prompts interpolate the task text undelimited and uncapped.
   - The chain editor does not hint when no steps are ticked, shows `(unknown type)` if the type list fails to load, and has no component tests.
+- **Task chains: deferred** (from the whole-branch review, after the fix wave):
+  - M3: after Abandon, a later reply on the thread can re-run the chain (a dismissed task is re-triaged on change).
+  - M6: the chain stepper shows the active rule version, not the pinned one (and its `kind` for a one-off whose type also has a chain).
+  - M8: merging or deleting a type does not follow or validate `spawn.taskType` references in other types' rules.
+  - M9: progress `total` counts spawn steps in every branch case, not just the path taken.
+  - A follow-up reply on a DONE chain parent re-runs every step as new attempts (product decision needed).
+  - A child stuck in `processing`/`assigned_ai` after a crash strands its parent; there is no startup recovery.
+  - A one-off chain parent with no type drops source changes (the reopen flow needs a type).
+  - Skip awaits the resumed run, so a long agent step holds the HTTP request open.
+  - Chain confirms (Skip warning, Abandon) use `window.confirm`; replace when the client moves to Tauri.
+  - The typed description is ignored by *Use this chain*.
+  - SpawnFields has no nested-output (`pass` of a sub-key) support yet.
+  - Redrafting a chain overwrites the person's edits without warning.
 
 - **Real overdue-invoice ledger source.** The dunning ladder is only a test fixture against a stub; the Xero/QuickBooks source and extension `config` storage (per-install thresholds like days overdue) are still unbuilt.
 - **Waiting-state edge cases** (from the final review of the `wait` step; none corrupts data, all are narrow):
