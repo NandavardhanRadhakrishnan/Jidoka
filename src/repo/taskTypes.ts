@@ -71,6 +71,11 @@ export function updateTaskType(
   return next;
 }
 
+/** Removes a type outright; its rules go with it (ON DELETE CASCADE). */
+export function deleteTaskType(db: Database, id: string): void {
+  db.query("DELETE FROM task_types WHERE id = ?").run(id);
+}
+
 export function mergeTaskType(db: Database, fromId: string, intoId: string): void {
   if (fromId === intoId) throw new Error("mergeTaskType: cannot merge a type into itself");
   if (!getTaskType(db, intoId)) throw new Error(`mergeTaskType: unknown target ${intoId}`);

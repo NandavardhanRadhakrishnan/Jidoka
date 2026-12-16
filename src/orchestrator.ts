@@ -11,6 +11,7 @@ import { moveParticipants } from "./repo/participants";
 import { listAudit, recordAudit } from "./repo/audit";
 import { getResolvedIdentity } from "./repo/extensions";
 import {
+  deleteTaskType,
   getTaskType,
   insertTaskType,
   listTaskTypes,
@@ -18,6 +19,7 @@ import {
 } from "./repo/taskTypes";
 import {
   activateRule,
+  attachRuleToType,
   getActiveRule,
   getRule,
   insertRule,
@@ -38,8 +40,8 @@ import {
   type SuspendedRun,
   type ToolCaller,
 } from "./rule/executor";
-import { listSpawnSteps, needsResult } from "./rule/chain";
-import type { WaitOutcome } from "./domain/rule";
+import { findChainCycle, listSpawnSteps, needsResult, validateChain, type ChainTypeInfo } from "./rule/chain";
+import type { RuleDefinition, WaitOutcome } from "./domain/rule";
 import {
   claimWait,
   deleteWait,
@@ -553,6 +555,10 @@ const CHAIN_CHILD_FINAL = new Set<TaskState>(["done", "failed", "dismissed"]);
 /** How many chain parents may stand above a task that spawns another. */
 const MAX_CHAIN_DEPTH = 5;
 
+function chainStartedAudited(deps: AppDeps, taskId: string): boolean {
+  return listAudit(deps.db, { taskId }).some((e) => e.kind === "chain_started");
+}
+
 /** Chain parents above `task`, counted up to `MAX_CHAIN_DEPTH`; a cycle in
  *  the parent links (which nothing should create) ends the walk. */
 function chainAncestors(deps: AppDeps, task: Task): number {
@@ -672,7 +678,10 @@ function createChainChild(
 
   const start = created || child.state === "ingested";
   const audit = { actor: "system" as const, taskId: parent.id, typeId: parent.typeId, ruleId: rule.id };
-  if (first) recordAudit(deps.db, { ...audit, kind: "chain_started", data: { version: rule.version, total } });
+  // A one-off chain was already audited as started when it was saved.
+  if (first && !chainStartedAudited(deps, parent.id)) {
+    recordAudit(deps.db, { ...audit, kind: "chain_started", data: { version: rule.version, total } });
+  }
   if (start) {
     recordAudit(deps.db, {
       ...audit,
@@ -1300,6 +1309,7 @@ export async function activateTypeRule(
   const rule = getRule(deps.db, ruleId);
   if (!rule) throw new Error(`activateTypeRule: unknown rule ${ruleId}`);
   if (!rule.typeId) throw new Error(`activateTypeRule: rule ${ruleId} has no type`);
+  assertChainValid(deps, rule.definition, rule.typeId);
 
   const active = activateRule(deps.db, ruleId);
   updateTaskType(deps.db, rule.typeId, { status: "active" });
@@ -1323,6 +1333,165 @@ export async function activateTypeRule(
   }
 
   return active;
+}
+
+/** Every type a chain step could name, with whether it can run (has an active rule). */
+export function chainTypeInfo(deps: AppDeps): ChainTypeInfo[] {
+  return listTaskTypes(deps.db).map((type) => ({
+    id: type.id,
+    name: type.name,
+    hasActiveRule: getActiveRule(deps.db, type.id) !== null,
+  }));
+}
+
+/**
+ * Throws when a chain may not be saved or activated: each `validateChain`
+ * problem, and a cycle through the types that spawn types, shown by name
+ * (`chain cycle: A -> B -> A`). `ownerTypeId` is the type the rule would
+ * belong to, null for a one-off. A definition with no `spawn` always passes.
+ */
+export function assertChainValid(deps: AppDeps, def: RuleDefinition, ownerTypeId: string | null): void {
+  const types = chainTypeInfo(deps);
+  const problems = validateChain(def, types);
+  const cycle = findChainCycle(def, ownerTypeId, (typeId) =>
+    typeId === ownerTypeId ? def : (getActiveRule(deps.db, typeId)?.definition ?? null),
+  );
+  if (cycle) {
+    const nameOf = new Map(types.map((t) => [t.id, t.name]));
+    problems.push(`chain cycle: ${cycle.map((id) => nameOf.get(id) ?? id).join(" -> ")}`);
+  }
+  if (problems.length > 0) throw new Error(problems.join("; "));
+}
+
+/** States a task is mid-run in; a chain cannot be attached to it then. */
+const RUNNING_STATES = new Set<TaskState>(["processing", "waiting", "chain_stopped"]);
+
+/**
+ * Saves `def` as this task's own one-off chain and runs it. The rule has no
+ * type (`ownerTaskId = taskId`, born active) and the task points at it with
+ * `chainRuleId`. The type triage proposed for the task is removed, and the task
+ * left without a type, only when nothing else holds on to it: it has no rules,
+ * no other task has it, and the task is still `needs_onboarding`.
+ */
+export async function saveOneOffChain(deps: AppDeps, taskId: string, def: RuleDefinition): Promise<Task> {
+  const task = getTask(deps.db, taskId);
+  if (!task) throw new Error(`saveOneOffChain: unknown task ${taskId}`);
+  if (task.chainRuleId) throw new Error(`saveOneOffChain: task ${taskId} already has a one-off chain`);
+  if (RUNNING_STATES.has(task.state)) {
+    throw new Error(`saveOneOffChain: task ${taskId} is ${task.state}; a chain can't be attached while it runs`);
+  }
+  assertChainValid(deps, def, null);
+
+  const proposedTypeId = task.typeId;
+  const { rule, saved, removedType } = deps.db.transaction(() => {
+    const rule = insertRule(deps.db, { typeId: null, ownerTaskId: taskId, definition: def });
+    const removedType =
+      proposedTypeId !== null &&
+      task.state === "needs_onboarding" &&
+      listRules(deps.db, proposedTypeId).length === 0 &&
+      !listTasks(deps.db).some((t) => t.id !== taskId && t.typeId === proposedTypeId);
+    const saved = updateTask(deps.db, taskId, {
+      chainRuleId: rule.id,
+      ...(removedType ? { typeId: null } : {}),
+    });
+    if (removedType && proposedTypeId) deleteTaskType(deps.db, proposedTypeId);
+    return { rule, saved, removedType };
+  })();
+
+  recordAudit(deps.db, {
+    kind: "chain_started",
+    actor: "human",
+    taskId,
+    typeId: saved.typeId,
+    ruleId: rule.id,
+    data: {
+      oneOff: true,
+      version: rule.version,
+      total: listSpawnSteps(def).length,
+      ...(removedType ? { removedTypeId: proposedTypeId } : {}),
+    },
+  });
+  return runRuleForTask(deps, saved, rule);
+}
+
+/**
+ * Starts a chain from scratch (the "several steps" new-task entry): a manual
+ * parent task, never triaged or deduplicated, saved either as a one-off chain
+ * or as the active rule of a new type, then run.
+ */
+export async function startChain(
+  deps: AppDeps,
+  input: {
+    title: string;
+    body: string;
+    definition: RuleDefinition;
+    save: { kind: "one_off" } | { kind: "type"; name: string; description: string };
+  },
+): Promise<Task> {
+  // Checked before anything is created, so a bad chain leaves no stray parent or type.
+  assertChainValid(deps, input.definition, null);
+
+  const parent = insertTask(deps.db, {
+    sourceId: "manual",
+    externalId: crypto.randomUUID(),
+    title: input.title,
+    body: input.body,
+  });
+  if (input.save.kind === "one_off") return saveOneOffChain(deps, parent.id, input.definition);
+
+  const type = insertTaskType(deps.db, { name: input.save.name, description: input.save.description });
+  const rule = insertRule(deps.db, { typeId: type.id, definition: input.definition });
+  await activateTypeRule(deps, rule.id);
+  const typed = updateTask(deps.db, parent.id, {
+    typeId: type.id,
+    priority: autoPriority(deps, { ...parent, typeId: type.id }),
+  });
+  return runRuleForTask(deps, typed);
+}
+
+/**
+ * "Save as type…": moves a task's one-off chain rule into a type, creating the
+ * type when given a name, and activates it there as the type's next version
+ * (the previous active rule is superseded). The task joins the type; its
+ * history, and its `chainRuleId`, stay as they are.
+ */
+export async function promoteChain(
+  deps: AppDeps,
+  taskId: string,
+  target: { typeId: string } | { name: string; description: string },
+): Promise<Rule> {
+  const task = getTask(deps.db, taskId);
+  if (!task) throw new Error(`promoteChain: unknown task ${taskId}`);
+  const rule = task.chainRuleId ? getRule(deps.db, task.chainRuleId) : null;
+  if (!rule || rule.typeId !== null || rule.ownerTaskId !== taskId) {
+    throw new Error(`promoteChain: task ${taskId} has no one-off chain of its own`);
+  }
+
+  const existingTypeId = "typeId" in target ? target.typeId : null;
+  if (existingTypeId && !getTaskType(deps.db, existingTypeId)) {
+    throw new Error(`promoteChain: unknown type ${existingTypeId}`);
+  }
+  // Checked before the rule moves: `attachRuleToType` leaves it active, so a
+  // rejection after the move would leave the type with two active rules.
+  assertChainValid(deps, rule.definition, existingTypeId);
+
+  const typeId =
+    "typeId" in target
+      ? target.typeId
+      : insertTaskType(deps.db, { name: target.name, description: target.description }).id;
+  attachRuleToType(deps.db, rule.id, typeId);
+  const active = await activateTypeRule(deps, rule.id);
+
+  updateTask(deps.db, taskId, { typeId, priority: autoPriority(deps, { ...task, typeId }) });
+  recordAudit(deps.db, {
+    kind: "chain_promoted",
+    actor: "human",
+    taskId,
+    typeId,
+    ruleId: rule.id,
+    data: { version: active.version, createdType: existingTypeId === null },
+  });
+  return getRule(deps.db, rule.id) ?? active;
 }
 
 /**

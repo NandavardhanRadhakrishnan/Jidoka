@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { openDb, migrate } from "../src/db";
-import { insertTask, getTask, updateTask, listChildren } from "../src/repo/tasks";
+import { insertTask, getTask, updateTask, listChildren, listTasks } from "../src/repo/tasks";
 import { insertTaskType } from "../src/repo/taskTypes";
 import { insertRule, activateRule } from "../src/repo/rules";
 import { claimWait, deleteWait, getWait, markWaitStopped, restartWait } from "../src/repo/taskWaits";
@@ -26,9 +26,17 @@ import {
   retryChainStep,
   skipChainStep,
   abandonChain,
+  chainTypeInfo,
+  assertChainValid,
+  saveOneOffChain,
+  startChain,
+  promoteChain,
+  activateTypeRule,
+  onTaskIngested,
   type AppDeps,
 } from "../src/orchestrator";
-import { updateTaskType } from "../src/repo/taskTypes";
+import { updateTaskType, getTaskType, listTaskTypes } from "../src/repo/taskTypes";
+import { getRule, getActiveRule, listRules } from "../src/repo/rules";
 
 function freshDb() {
   const db = openDb(":memory:");
@@ -1058,4 +1066,297 @@ test("completing a stopped parent by hand deletes its wait and its chainStop", a
   expect(cancelled).toHaveLength(1);
   expect(cancelled[0]!.data.reason).toBe("completed");
   expect(listChildren(db, parent.id)).toHaveLength(1);
+});
+
+// ---------------------------------------------------------------------------
+// One-off chains, promotion and cycle checks
+
+/** A task as triage leaves it after proposing a new type: typed, waiting for onboarding. */
+function proposedTask(db: Db, externalId = "p1") {
+  const proposed = insertTaskType(db, { name: "Onboarding bundle", description: "proposed by triage" });
+  const task = updateTask(db, insertTask(db, { ...sample, externalId }).id, {
+    typeId: proposed.id,
+    state: "needs_onboarding",
+  });
+  return { proposed, task };
+}
+
+/** Two types whose active rules spawn each other (A -> B -> A), built past validation. */
+function cyclicPair(db: Db) {
+  const alpha = insertTaskType(db, { name: "Alpha", description: "a" });
+  const beta = insertTaskType(db, { name: "Beta", description: "b" });
+  activateRule(db, insertRule(db, { typeId: alpha.id, definition: chainOf(beta.id) }).id);
+  activateRule(db, insertRule(db, { typeId: beta.id, definition: chainOf(alpha.id) }).id);
+  return { alpha, beta };
+}
+
+test("chainTypeInfo lists every type with whether it has an active rule", () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type: withRule } = typeWithRule(db, "Order laptop");
+  const bare = insertTaskType(db, { name: "Bare", description: "no rule" });
+
+  const info = chainTypeInfo(app);
+
+  expect(info).toHaveLength(2);
+  expect(info).toContainEqual({ id: withRule.id, name: "Order laptop", hasActiveRule: true });
+  expect(info).toContainEqual({ id: bare.id, name: "Bare", hasActiveRule: false });
+});
+
+test("saveOneOffChain stores a typeless rule owned by the task, drops the proposed type and runs it", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+  const { proposed, task } = proposedTask(db);
+
+  const result = await saveOneOffChain(app, task.id, chainOf(laptop.id));
+  await settleBackgroundDrains();
+
+  const parent = getTask(db, task.id)!;
+  expect(parent.chainRuleId).not.toBeNull();
+  expect(parent.typeId).toBeNull();
+  expect(result.state).toBe("waiting");
+  expect(parent.state).toBe("waiting");
+
+  const rule = getRule(db, parent.chainRuleId!)!;
+  expect(rule.typeId).toBeNull();
+  expect(rule.ownerTaskId).toBe(task.id);
+  expect(rule.status).toBe("active");
+  expect(rule.definition).toEqual(chainOf(laptop.id));
+
+  expect(getTaskType(db, proposed.id)).toBeNull();
+  for (const type of listTaskTypes(db)) {
+    expect(listRules(db, type.id).map((r) => r.id)).not.toContain(rule.id);
+  }
+
+  const children = listChildren(db, task.id);
+  expect(children).toHaveLength(1);
+  expect(children[0]!.typeId).toBe(laptop.id);
+  expect(getWait(db, task.id)?.ruleId).toBe(rule.id);
+  expect(audits(db, task.id, "chain_started")).toHaveLength(1);
+});
+
+test("saveOneOffChain keeps a proposed type that other tasks still use", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+  const { proposed, task } = proposedTask(db);
+  updateTask(db, insertTask(db, { ...sample, externalId: "p2" }).id, { typeId: proposed.id, state: "needs_onboarding" });
+
+  await saveOneOffChain(app, task.id, chainOf(laptop.id));
+  await settleBackgroundDrains();
+
+  expect(getTaskType(db, proposed.id)).not.toBeNull();
+  expect(getTask(db, task.id)?.typeId).toBe(proposed.id);
+  expect(getTask(db, task.id)?.chainRuleId).not.toBeNull();
+});
+
+test("invalid chains are rejected with the problem, and nothing is saved", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+  const bare = insertTaskType(db, { name: "Bare", description: "no rule" });
+  const { alpha } = cyclicPair(db);
+  const { task } = proposedTask(db);
+
+  const duplicate: RuleDefinition = {
+    steps: [spawn("s1", "same", laptop.id), spawn("s2", "same", laptop.id)],
+  };
+
+  await expect(saveOneOffChain(app, task.id, chainOf("nope"))).rejects.toThrow(/unknown task type "nope"/);
+  await expect(saveOneOffChain(app, task.id, chainOf(bare.id))).rejects.toThrow(/"Bare" has no active rule/);
+  await expect(saveOneOffChain(app, task.id, duplicate)).rejects.toThrow(/Duplicate spawn output "same"/);
+  await expect(saveOneOffChain(app, task.id, chainOf(alpha.id))).rejects.toThrow("chain cycle: Alpha -> Beta -> Alpha");
+  expect(() => assertChainValid(app, chainOf(alpha.id), null)).toThrow("chain cycle: Alpha -> Beta -> Alpha");
+
+  const after = getTask(db, task.id)!;
+  expect(after.chainRuleId).toBeNull();
+  expect(after.state).toBe("needs_onboarding");
+  expect(listChildren(db, task.id)).toHaveLength(0);
+});
+
+test("assertChainValid lists every problem in one message", () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const bare = insertTaskType(db, { name: "Bare", description: "no rule" });
+  const def: RuleDefinition = { steps: [spawn("s1", "x", "nope"), spawn("s2", "x", bare.id)] };
+
+  let message = "";
+  try {
+    assertChainValid(app, def, null);
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  expect(message).toContain('unknown task type "nope"');
+  expect(message).toContain('"Bare" has no active rule');
+  expect(message).toContain('Duplicate spawn output "x"');
+});
+
+test("startChain one-off creates a manual parent with no type and parks it on the first step", async () => {
+  const db = freshDb();
+  const { app, providerCalls } = harness(db);
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+
+  const parent = await startChain(app, {
+    title: "Onboard Dana",
+    body: "Dana starts Monday",
+    definition: chainOf(laptop.id),
+    save: { kind: "one_off" },
+  });
+  await settleBackgroundDrains();
+
+  const saved = getTask(db, parent.id)!;
+  expect(saved.sourceId).toBe("manual");
+  expect(saved.title).toBe("Onboard Dana");
+  expect(saved.typeId).toBeNull();
+  expect(saved.chainRuleId).not.toBeNull();
+  expect(saved.state).toBe("waiting");
+  expect(listChildren(db, parent.id)).toHaveLength(1);
+  // No triage and no dedup.
+  expect(providerCalls()).toBe(0);
+  expect(audits(db, parent.id, "triaged")).toHaveLength(0);
+});
+
+test("startChain rejects an invalid chain before creating anything", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+
+  await expect(
+    startChain(app, { title: "x", body: "y", definition: chainOf("nope"), save: { kind: "one_off" } }),
+  ).rejects.toThrow(/unknown task type/);
+  expect(listTasks(db)).toHaveLength(0);
+});
+
+test("startChain as a type creates an active type whose active rule is the chain, and runs it", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+
+  const parent = await startChain(app, {
+    title: "Onboard Dana",
+    body: "Dana starts Monday",
+    definition: chainOf(laptop.id),
+    save: { kind: "type", name: "New hire", description: "Everything a new starter needs" },
+  });
+  await settleBackgroundDrains();
+
+  const saved = getTask(db, parent.id)!;
+  const type = getTaskType(db, saved.typeId!)!;
+  expect(type.name).toBe("New hire");
+  expect(type.description).toBe("Everything a new starter needs");
+  expect(type.status).toBe("active");
+  const active = getActiveRule(db, type.id)!;
+  expect(active.definition).toEqual(chainOf(laptop.id));
+  expect(saved.chainRuleId).toBeNull();
+  expect(saved.sourceId).toBe("manual");
+  expect(saved.state).toBe("waiting");
+  expect(listChildren(db, parent.id)).toHaveLength(1);
+});
+
+test("promoteChain moves a one-off rule into a new type, and a new task of that type runs the chain", async () => {
+  const db = freshDb();
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+  const { app: first } = harness(db);
+  const parent = await startChain(first, {
+    title: "Onboard Dana",
+    body: "Dana starts Monday",
+    definition: chainOf(laptop.id),
+    save: { kind: "one_off" },
+  });
+  await settleBackgroundDrains();
+  const ruleId = getTask(db, parent.id)!.chainRuleId!;
+
+  const promoted = await promoteChain(first, parent.id, { name: "New hire", description: "Starters" });
+
+  expect(promoted.id).toBe(ruleId);
+  expect(promoted.typeId).not.toBeNull();
+  expect(promoted.ownerTaskId).toBeNull();
+  expect(promoted.status).toBe("active");
+  const type = getTaskType(db, promoted.typeId!)!;
+  expect(type.name).toBe("New hire");
+  expect(type.status).toBe("active");
+  expect(getActiveRule(db, type.id)?.id).toBe(ruleId);
+  expect(getTask(db, parent.id)?.typeId).toBe(type.id);
+  expect(audits(db, parent.id, "chain_promoted")).toHaveLength(1);
+
+  // A fresh item triaged to the new type runs the chain.
+  const { app: second } = harness(db, [
+    JSON.stringify({ duplicateOfTaskId: null, confidence: 0.1, rationale: "different person" }),
+    JSON.stringify({ scores: [{ typeId: type.id, confidence: 0.95 }], proposal: null }),
+  ]);
+  const next = insertTask(db, { ...sample, externalId: "p9", title: "Onboard Sam" });
+  const ran = await onTaskIngested(second, next);
+  await settleBackgroundDrains();
+
+  expect(ran.typeId).toBe(type.id);
+  expect(ran.state).toBe("waiting");
+  expect(listChildren(db, next.id)).toHaveLength(1);
+  expect(getWait(db, next.id)?.ruleId).toBe(ruleId);
+});
+
+test("promoteChain into a type that already has an active rule leaves exactly one active rule", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+  const { type: hire, rule: old } = typeWithRule(db, "New hire");
+  const parent = await startChain(app, {
+    title: "Onboard Dana",
+    body: "Dana starts Monday",
+    definition: chainOf(laptop.id),
+    save: { kind: "one_off" },
+  });
+  await settleBackgroundDrains();
+
+  const promoted = await promoteChain(app, parent.id, { typeId: hire.id });
+
+  const rules = listRules(db, hire.id);
+  expect(rules.filter((r) => r.status === "active").map((r) => r.id)).toEqual([promoted.id]);
+  expect(getRule(db, old.id)?.status).toBe("superseded");
+  expect(promoted.version).toBe(2);
+  expect(getTask(db, parent.id)?.typeId).toBe(hire.id);
+});
+
+test("promoteChain refuses a task without its own one-off rule", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+
+  await expect(promoteChain(app, parent.id, { name: "X", description: "y" })).rejects.toThrow(/one-off/);
+  expect(listTaskTypes(db).some((t) => t.name === "X")).toBe(false);
+});
+
+test("promoteChain refuses a type the chain would cycle through, leaving the rule one-off", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const alpha = insertTaskType(db, { name: "Alpha", description: "a" });
+  activateRule(db, insertRule(db, { typeId: alpha.id, definition: toHuman }).id);
+  const parent = await startChain(app, {
+    title: "t",
+    body: "b",
+    definition: chainOf(alpha.id),
+    save: { kind: "one_off" },
+  });
+  await settleBackgroundDrains();
+  const ruleId = getTask(db, parent.id)!.chainRuleId!;
+
+  await expect(promoteChain(app, parent.id, { typeId: alpha.id })).rejects.toThrow("chain cycle: Alpha -> Alpha");
+
+  const rule = getRule(db, ruleId)!;
+  expect(rule.typeId).toBeNull();
+  expect(rule.ownerTaskId).toBe(parent.id);
+});
+
+test("activateTypeRule rejects a rule that closes a type cycle", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const alpha = insertTaskType(db, { name: "Alpha", description: "a" });
+  const beta = insertTaskType(db, { name: "Beta", description: "b" });
+  const alphaPlain = await activateTypeRule(app, insertRule(db, { typeId: alpha.id, definition: toHuman }).id);
+  await activateTypeRule(app, insertRule(db, { typeId: beta.id, definition: chainOf(alpha.id) }).id);
+
+  const closing = insertRule(db, { typeId: alpha.id, definition: chainOf(beta.id) });
+  await expect(activateTypeRule(app, closing.id)).rejects.toThrow("chain cycle: Alpha -> Beta -> Alpha");
+
+  expect(getActiveRule(db, alpha.id)?.id).toBe(alphaPlain.id);
+  expect(getRule(db, closing.id)?.status).toBe("draft");
 });
