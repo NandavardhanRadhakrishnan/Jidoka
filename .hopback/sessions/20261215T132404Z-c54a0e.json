@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "20261215T132404Z-c54a0e",
+  "project_id": "99033feb-7c7a-4227-b847-05e54b509466",
+  "role": "build",
+  "agent": "claude-code",
+  "native_session_id": "eb908acc-c647-4a48-b57e-29ac3685ae79",
+  "name": "hopback build: T-1 Waiting state, scheduled re-checks, SLAs",
+  "objective_task_id": "T-1",
+  "status": "parked",
+  "launched": true,
+  "started_at": "2026-12-15T13:24:04.44762Z",
+  "ended_at": "2026-12-15T18:04:44.5389814Z",
+  "parked_at": "2026-12-15T18:02:46.8764994Z",
+  "handoff": "sessions/20261215T132404Z-c54a0e.md"
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "revision": 10,
+  "updated_at": "2026-12-16T17:39:57.3565268Z",
+  "updated_by": {
+    "session": "20261216T134756Z-7ef87e",
+    "agent": "claude-code"
+  },
+  "project_status": "active",
+  "mode": "between_features",
+  "bottom_line": "Task chains (T-9) are built and merged to main via PR #1 (869 tests pass, typecheck clean). Chains are rules of spawn steps reusing wait; they stop and ask on failure; onboarding proposes them and the new-task dialog authors them. Three product questions are open and the CLAUDE.md chain lines are still uncommitted.",
+  "recommended_next": {
+    "task_id": "T-8",
+    "reason": "First-run setup is the smallest independent item left; it also gives a sample-data extension that makes chains easy to demo."
+  },
+  "alternatives": [
+    {
+      "task_id": "T-3",
+      "reason": "agentic rule regeneration, larger and not time-sensitive"
+    },
+    {
+      "task_id": "T-5",
+      "reason": "named assignees, medium build with a spec already written"
+    }
+  ]
+}

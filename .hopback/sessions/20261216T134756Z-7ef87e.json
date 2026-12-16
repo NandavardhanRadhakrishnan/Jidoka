@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "20261216T134756Z-7ef87e",
+  "project_id": "99033feb-7c7a-4227-b847-05e54b509466",
+  "role": "build",
+  "agent": "claude-code",
+  "native_session_id": "67c42a5a-03e8-4a1f-8030-910432fca2aa",
+  "name": "hopback build: T-9 Task chains: spawn step + two entry poin",
+  "objective_task_id": "T-9",
+  "status": "parked",
+  "launched": true,
+  "started_at": "2026-12-16T13:47:56.9915812Z",
+  "parked_at": "2026-12-16T17:39:57.4433444Z",
+  "handoff": "sessions/20261216T134756Z-7ef87e.md"
+}

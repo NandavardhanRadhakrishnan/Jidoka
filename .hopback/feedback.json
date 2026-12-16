@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "F-1",
+      "type": "request",
+      "text": "On D-1 (task decomposition): option (c) feels like just calling other tasks. I also mean we need one-off cases handled, like I need Jidoka to create its own task 1, then after that is done task 2 and so on, chaining existing types. This can be auto-ingested: if a new type is found, then during onboarding check if it can be handled using a combo of smaller types; if not, onboard it as a new type. Also if the agent is not smart enough to figure out which types are needed and where each boundary stands, let the user describe the work to be done and how it should be.",
+      "status": "converted",
+      "converted_to": [
+        "D-1",
+        "T-9"
+      ],
+      "created_at": "2026-12-15T18:15:10.1648304Z",
+      "updated_at": "2026-12-15T18:21:17.359952Z",
+      "source_session": "20261215T180826Z-9ff936",
+      "recorded_by": "claude-code"
+    },
+    {
+      "id": "F-2",
+      "type": "request",
+      "text": "Two entry points for chains. 1) During onboarding, only when the agent has decided the task can't be composed from existing types (the agent may be wrong), we enter the type onboarding page where the user describes what the type is and how to solve it; there the user can describe, in natural language or with a checkbox, how it can be solved using existing types, and on save is asked whether this is one-off or permanent. 2) In the new-task entrypoint where you select a type, add a bifurcation where the user can directly describe the chain of types to solve a problem.",
+      "status": "converted",
+      "converted_to": [
+        "D-1",
+        "T-9"
+      ],
+      "created_at": "2026-12-15T18:21:13.4786557Z",
+      "updated_at": "2026-12-15T18:21:17.4503547Z",
+      "source_session": "20261215T180826Z-9ff936",
+      "recorded_by": "claude-code"
+    }
+  ]
+}

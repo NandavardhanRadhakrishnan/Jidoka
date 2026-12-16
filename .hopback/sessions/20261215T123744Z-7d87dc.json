@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "20261215T123744Z-7d87dc",
+  "project_id": "99033feb-7c7a-4227-b847-05e54b509466",
+  "role": "build",
+  "agent": "claude-code",
+  "native_session_id": "fe84299d-fa19-4fc5-84de-3336f77ef9df",
+  "name": "hopback build: T-2 Approve-then-send handoff (M)",
+  "objective_task_id": "T-2",
+  "status": "parked",
+  "launched": true,
+  "started_at": "2026-12-15T12:37:44.3742788Z",
+  "ended_at": "2026-12-15T13:20:13.3394097Z",
+  "parked_at": "2026-12-15T13:15:43.4297181Z",
+  "handoff": "sessions/20261215T123744Z-7d87dc.md",
+  "checkpoints": [
+    {
+      "at": "2026-12-15T13:14:19.1452587Z",
+      "file": "sessions/20261215T123744Z-7d87dc.checkpoint-1.md"
+    }
+  ]
+}

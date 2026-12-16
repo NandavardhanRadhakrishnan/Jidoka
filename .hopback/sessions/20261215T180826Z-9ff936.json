@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "20261215T180826Z-9ff936",
+  "project_id": "99033feb-7c7a-4227-b847-05e54b509466",
+  "role": "concierge",
+  "agent": "claude-code",
+  "native_session_id": "00162c39-17ac-4686-8901-d034cec20a7a",
+  "name": "hopback concierge: Jidoka",
+  "status": "completed",
+  "launched": true,
+  "started_at": "2026-12-15T18:08:26.7569184Z",
+  "ended_at": "2026-12-15T18:26:46.4528188Z"
+}

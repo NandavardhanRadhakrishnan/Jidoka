@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "D-1",
+      "title": "Task decomposition: which entry point?",
+      "status": "decided",
+      "context": "Break one big task into smaller ones. Undecided in docs/backlog.md #8. call_rule is synchronous and creates no tasks today.",
+      "options": [
+        {
+          "name": "(a) Offer 'break into smaller tasks' during onboarding",
+          "tradeoffs": "Simple entry point beside skip; one-off, doesn't cover playbooks that spawn tasks."
+        },
+        {
+          "name": "(b) Standalone chat box describing the split",
+          "tradeoffs": "Flexible and manual; not repeatable per type."
+        },
+        {
+          "name": "(c) Rule step that creates child tasks",
+          "tradeoffs": "Matches real playbooks (onboarding spawns IT/facilities/payroll); largest change since tasks need their own assignees and states."
+        }
+      ],
+      "decision": "Chains of existing types, with two user entry points (supersedes options a/b/c). (1) Type onboarding page, reached when triage decides the task can't be composed from existing types (it may be wrong): the user describes the type and how to solve it, and can describe or tick a solution built from existing types; on save, ask one-off or permanent. (2) New-task entrypoint: beside choosing a type, a second path where the user directly describes a chain of types. Underlying mechanism: a step that spawns child tasks of existing types in sequence, using wait to run task 2 after task 1.",
+      "rationale": "Developer's design: onboarding stays the fallback when the agent thinks composition is impossible, so a wrong agent is corrected by the user; the manual path covers one-off work. See F-2. Open for the spec: what triage does when it thinks it CAN compose, failure handling when a step fails or is reassigned, and how one-off vs permanent chains are stored.",
+      "created_at": "2026-12-15T12:21:15.1512269Z",
+      "decided_at": "2026-12-15T18:21:13.4786557Z",
+      "source_session": "20261215T121932Z-a5158a",
+      "recorded_by": "claude-code"
+    },
+    {
+      "id": "D-2",
+      "title": "Mid-flow human gate (pause/resume) in rules",
+      "status": "decided",
+      "context": "Today assign never pauses: the executor sets the assignee and keeps running, and the builder requires every branch to end on assign (executor.ts:315, builder.ts:152). A rule cannot say 'do A, hand to a human to approve or edit, then run more MCP steps'. A gate needs a human_gate step (or blocking assign), a suspended-run record (resume at step with saved context), and a 'waiting on a human' board state, which overlaps T-1's waiting state. Design together with T-1. T-2 is scoped to terminal approve-then-send, but its stored tool-call payload (editable args, re-validated at click time) should be reusable by this gate.",
+      "options": [
+        {
+          "name": "Design with T-1 (shared waiting/suspend model)",
+          "tradeoffs": "One suspend/resume mechanism for human gates, reply waits and timers; larger up-front design."
+        },
+        {
+          "name": "Build a minimal human_gate step on its own",
+          "tradeoffs": "Smaller and sooner; risks a second waiting model that T-1 later has to reconcile."
+        },
+        {
+          "name": "Keep terminal-only for now",
+          "tradeoffs": "No change; rules stay single-pass and cannot continue after human review."
+        }
+      ],
+      "decision": "Design with T-1 (shared waiting/suspend model)",
+      "rationale": "Developer chose approach B in the T-1 brainstorm: a resumable wait step covers human gates, reply waits and timers with one suspend/resume mechanism.",
+      "created_at": "2026-12-15T12:33:49.5113185Z",
+      "decided_at": "2026-12-15T16:32:16.1608636Z",
+      "source_session": "20261215T121932Z-a5158a",
+      "recorded_by": "claude-code"
+    }
+  ]
+}

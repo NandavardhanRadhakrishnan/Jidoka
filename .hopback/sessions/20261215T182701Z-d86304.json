@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "20261215T182701Z-d86304",
+  "project_id": "99033feb-7c7a-4227-b847-05e54b509466",
+  "role": "build",
+  "agent": "claude-code",
+  "native_session_id": "767f19cf-8af2-44dc-b78e-d64394bf8676",
+  "name": "hopback build: T-10 Brainstorm task chains: settle spec ques",
+  "objective_task_id": "T-10",
+  "status": "parked",
+  "launched": true,
+  "started_at": "2026-12-15T18:27:01.5007473Z",
+  "ended_at": "2026-12-15T18:56:19.4815424Z",
+  "parked_at": "2026-12-15T18:55:22.1890623Z",
+  "handoff": "sessions/20261215T182701Z-d86304.md"
+}
