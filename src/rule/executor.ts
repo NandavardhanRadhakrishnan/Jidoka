@@ -248,6 +248,7 @@ function scopeFor(task: Task, state: RunState): TemplateScope {
       sourceId: task.sourceId,
     },
     context: state.context,
+    chain: (state.context.chain as Record<string, unknown> | undefined) ?? {},
   };
 }
 

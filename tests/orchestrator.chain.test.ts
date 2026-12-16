@@ -3,7 +3,7 @@ import { openDb, migrate } from "../src/db";
 import { insertTask, getTask, updateTask, listChildren } from "../src/repo/tasks";
 import { insertTaskType } from "../src/repo/taskTypes";
 import { insertRule, activateRule } from "../src/repo/rules";
-import { claimWait, deleteWait, getWait, restartWait } from "../src/repo/taskWaits";
+import { claimWait, deleteWait, getWait, markWaitStopped, restartWait } from "../src/repo/taskWaits";
 import { listAudit } from "../src/repo/audit";
 import type { RuleDefinition, RuleStep } from "../src/domain/rule";
 import type { Task } from "../src/domain/task";
@@ -15,6 +15,7 @@ import {
   settleBackgroundDrains,
   onTaskChanged,
   completeTask,
+  reopenTask,
   retriageTask,
   retriageOpenTasksForType,
   mergeTasks,
@@ -535,7 +536,7 @@ test("a human child whose result a later step needs cannot be completed without 
   const parentType = typeWithRule(db, "New hire", {
     steps: [
       spawn("s1", "step1", a.type.id),
-      spawn("s2", "step2", b.type.id, { brief: "Laptop: {{context.chain.step1.note}}" }),
+      spawn("s2", "step2", b.type.id, { brief: "Laptop: {{chain.step1.note}}" }),
       { id: "end", type: "assign", to: "human" },
     ],
   });
@@ -554,6 +555,82 @@ test("a human child whose result a later step needs cannot be completed without 
   completeTask(app, child.id, "MacBook, arrives Friday");
   await settleBackgroundDrains();
   expect(onlyChild(db, parent.id, 1).body).toBe("Laptop: MacBook, arrives Friday");
+});
+
+/** A two-step chain whose first step's result the second uses; returns its first (human) child. */
+async function needyChain(db: Db, app: AppDeps) {
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const parentType = typeWithRule(db, "New hire", {
+    steps: [
+      spawn("s1", "step1", a.type.id),
+      spawn("s2", "step2", b.type.id, { pass: ["step1"] }),
+      { id: "end", type: "assign", to: "human" },
+    ],
+  });
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+  expect(child.chainStep?.needsResult).toBe(true);
+  expect(child.assignee).toBe("human");
+  return { parent, child };
+}
+
+test("a note is required only while the child is its parent's live step", async () => {
+  // Live child: required.
+  {
+    const db = freshDb();
+    const { app } = harness(db);
+    const { child } = await needyChain(db, app);
+    expect(() => completeTask(app, child.id)).toThrow(ChainNoteRequired);
+  }
+  // (i) Stale: the wait now points at a newer attempt.
+  {
+    const db = freshDb();
+    const { app } = harness(db);
+    const { parent, child } = await needyChain(db, app);
+    const newer = insertTask(db, { ...sample, externalId: "newer", parentId: parent.id });
+    restartWait(db, parent.id, newer.id, 2);
+    expect(completeTask(app, child.id).state).toBe("done");
+    await settleBackgroundDrains();
+    expect(getWait(db, parent.id)?.childTaskId).toBe(newer.id);
+  }
+  // (ii) The wait is stopped.
+  {
+    const db = freshDb();
+    const { app } = harness(db);
+    const { parent, child } = await needyChain(db, app);
+    markWaitStopped(db, parent.id, "dismissed");
+    expect(completeTask(app, child.id).state).toBe("done");
+    await settleBackgroundDrains();
+    expect(getWait(db, parent.id)?.stoppedReason).toBe("dismissed");
+  }
+  // (iii) The wait is gone (the parent was closed by hand).
+  {
+    const db = freshDb();
+    const { app } = harness(db);
+    const { parent, child } = await needyChain(db, app);
+    completeTask(app, parent.id);
+    await settleBackgroundDrains();
+    expect(getWait(db, parent.id)).toBeNull();
+    expect(completeTask(app, child.id).state).toBe("done");
+  }
+  // (iv) A finished child, reopened and closed again: the parent has moved on.
+  {
+    const db = freshDb();
+    const { app } = harness(db);
+    const { parent, child } = await needyChain(db, app);
+    completeTask(app, child.id, "MacBook");
+    await settleBackgroundDrains();
+    expect(listChildren(db, parent.id)).toHaveLength(2);
+    reopenTask(app, child.id);
+    await settleBackgroundDrains();
+    expect(completeTask(app, child.id).state).toBe("done");
+    await settleBackgroundDrains();
+    expect(listChildren(db, parent.id)).toHaveLength(2);
+    expect(audits(db, parent.id, "chain_step_done")).toHaveLength(1);
+  }
 });
 
 test("a child whose result nothing needs completes with no note and the chain goes on", async () => {

@@ -802,6 +802,19 @@ function stopChain(deps: AppDeps, wait: TaskWait, child: Task | null, reason: st
 }
 
 /**
+ * The parent's chain wait when `task` is that wait's current child and the
+ * chain is not stopped; null otherwise (not a child, a stale attempt, a
+ * stopped chain, or a parent no longer waiting on it, e.g. closed by hand or
+ * already moved on past this step).
+ */
+function liveChainWait(deps: AppDeps, task: Task): TaskWait | null {
+  if (!task.parentId) return null;
+  const wait = findWaitByChild(deps.db, task.id);
+  if (!wait || wait.stoppedReason || wait.taskId !== task.parentId) return null;
+  return wait;
+}
+
+/**
  * Called wherever a task becomes `done`, `failed` or `dismissed`, or is merged
  * away (`mergedInto` is then the surviving task). A no-op unless the task is
  * the current child of a chain wait that is not stopped. A resume runs in the
@@ -809,10 +822,9 @@ function stopChain(deps: AppDeps, wait: TaskWait, child: Task | null, reason: st
  * parent's next steps.
  */
 function onChildSettled(deps: AppDeps, child: Task, mergedInto?: Task): void {
-  if (!child.parentId) return;
   try {
-    const wait = findWaitByChild(deps.db, child.id);
-    if (!wait || wait.stoppedReason || wait.taskId !== child.parentId) return;
+    const wait = liveChainWait(deps, child);
+    if (!wait) return;
     const resuming = settleChainWait(deps, wait, child, mergedInto);
     if (resuming) {
       runInBackground(
@@ -1202,12 +1214,14 @@ export async function activateTypeRule(
 /**
  * A human marks the task finished; the note is kept with the task's context.
  * A human-assigned chain child whose result a later step uses needs a note
- * (`ChainNoteRequired`); a chain child finishing resumes its parent.
+ * (`ChainNoteRequired`) while it is its chain's live step; a chain child
+ * finishing resumes its parent.
  */
 export function completeTask(deps: AppDeps, taskId: string, note?: string): Task {
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`completeTask: unknown task ${taskId}`);
-  if (task.chainStep?.needsResult && task.assignee === "human" && !note?.trim()) {
+  // Only while its chain still waits on it: nothing else will read the note.
+  if (task.chainStep?.needsResult && task.assignee === "human" && !note?.trim() && liveChainWait(deps, task)) {
     throw new ChainNoteRequired(task.chainStep.index);
   }
   recordAudit(deps.db, {

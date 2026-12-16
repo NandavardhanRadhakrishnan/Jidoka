@@ -105,6 +105,22 @@ test("resuming with a chain result runs the next step with chain in scope", asyn
   expect((result.context.chain as any).s1.note).toBe("hello");
 });
 
+test("a prompt can read a chain result with the short {{chain.<output>}} form too", async () => {
+  const { deps, prompts } = makeDeps();
+  const short = { ...ai, prompt: "Short: {{chain.s1.note}} / Long: {{context.chain.s1.note}}" };
+  const def = parse([spawn(), short, assign]);
+  const first = await runRule(deps, def, task);
+  await resumeRule(deps, def, task, first.suspended!, "done", { status: "done", note: "hello" });
+  expect(JSON.parse(prompts[0]!).content).toBe("Short: hello / Long: hello");
+});
+
+test("the short {{chain.<output>}} form renders empty before any chain result exists", async () => {
+  const { deps, prompts } = makeDeps();
+  const def = parse([{ ...ai, prompt: "Short: [{{chain.s1.note}}]" }, assign]);
+  await runRule(deps, def, task);
+  expect(JSON.parse(prompts[0]!).content).toBe("Short: []");
+});
+
 test("a branch on the spawn output takes the skipped case", async () => {
   const { deps } = makeDeps();
   const def = parse([
