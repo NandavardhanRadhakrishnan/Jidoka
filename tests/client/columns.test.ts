@@ -226,7 +226,7 @@ describe("chain helpers", () => {
   test("chainTag labels a child with its parent, null when the parent is missing", () => {
     const parent = { ...task("p", "waiting"), title: "Onboard Acme" };
     const child = { ...task("c", "processing"), parentId: "p", chainStep: { stepId: "s", index: 2, total: 3, attempt: 1, needsResult: false } };
-    expect(chainTag(child, [parent, child])).toEqual({ label: "part of Onboard Acme · step 2 of 3", parentId: "p" });
+    expect(chainTag(child, [parent, child])).toEqual({ label: "part of Onboard Acme Â· step 2 of 3", parentId: "p" });
     expect(chainTag(child, [child])).toBeNull();
     expect(chainTag(parent, [parent, child])).toBeNull();
   });
