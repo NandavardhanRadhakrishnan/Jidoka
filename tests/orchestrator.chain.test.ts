@@ -31,6 +31,7 @@ import {
   saveOneOffChain,
   startChain,
   promoteChain,
+  draftChainRule,
   activateTypeRule,
   onTaskIngested,
   type AppDeps,
@@ -1359,4 +1360,88 @@ test("activateTypeRule rejects a rule that closes a type cycle", async () => {
 
   expect(getActiveRule(db, alpha.id)?.id).toBe(alphaPlain.id);
   expect(getRule(db, closing.id)?.status).toBe("draft");
+});
+
+// ---- Task 8: triage proposes a chain ----
+
+const newTypeReply = JSON.stringify({
+  scores: [],
+  proposal: { name: "Hire bundle", description: "A new hire", rationale: "none fit" },
+});
+const noDup = JSON.stringify({ duplicateOfTaskId: null, confidence: 0.1, rationale: "x" });
+
+test("new_type with two active types calls compose once and stores chainProposal", async () => {
+  const db = freshDb();
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const composeReply = JSON.stringify({
+    steps: [{ typeId: a.type.id, reason: "hardware" }, { typeId: b.type.id, reason: "access" }],
+  });
+  const { app, providerCalls } = harness(db, [newTypeReply, composeReply]);
+  const task = insertTask(db, sample);
+  // no other open tasks besides this one => no dedup call
+  const result = await onTaskIngested(app, task);
+  expect(providerCalls()).toBe(2);
+  expect(result.state).toBe("needs_onboarding");
+  expect(getTask(db, task.id)?.context.chainProposal).toEqual({
+    steps: [{ typeId: a.type.id, reason: "hardware" }, { typeId: b.type.id, reason: "access" }],
+  });
+  expect(listChildren(db, task.id)).toHaveLength(0);
+});
+
+test("new_type with fewer than two active types never calls compose", async () => {
+  const db = freshDb();
+  typeWithRule(db, "Order laptop");
+  insertTaskType(db, { name: "No rule", description: "x" });
+  const { app, providerCalls } = harness(db, [newTypeReply]);
+  const result = await onTaskIngested(app, insertTask(db, sample));
+  expect(providerCalls()).toBe(1);
+  expect(result.state).toBe("needs_onboarding");
+  expect(result.context.chainProposal).toBeUndefined();
+});
+
+test("matched and ambiguous outcomes never call compose", async () => {
+  const db = freshDb();
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const matched = JSON.stringify({ scores: [{ typeId: a.type.id, confidence: 0.95 }], proposal: null });
+  const h1 = harness(db, [matched]);
+  await onTaskIngested(h1.app, insertTask(db, sample));
+  await settleBackgroundDrains();
+  expect(h1.providerCalls()).toBe(1);
+
+  const ambiguous = JSON.stringify({
+    scores: [{ typeId: a.type.id, confidence: 0.8 }, { typeId: b.type.id, confidence: 0.75 }],
+    proposal: null,
+  });
+  const h2 = harness(db, [noDup, ambiguous]);
+  const t2 = await onTaskIngested(h2.app, insertTask(db, { ...sample, externalId: "p2" }));
+  expect(t2.state).toBe("needs_type_confirmation");
+  expect(h2.providerCalls()).toBe(2);
+});
+
+test("a compose failure leaves onboarding as today", async () => {
+  const db = freshDb();
+  typeWithRule(db, "Order laptop");
+  typeWithRule(db, "Create account");
+  const { app } = harness(db, [newTypeReply, "garbage"]);
+  const result = await onTaskIngested(app, insertTask(db, sample));
+  expect(result.state).toBe("needs_onboarding");
+  expect(getTask(db, result.id)?.context.chainProposal).toBeUndefined();
+});
+
+test("draftChainRule builds with a synthetic type and the chain catalogue", async () => {
+  const db = freshDb();
+  const a = typeWithRule(db, "Order laptop");
+  const reply = JSON.stringify({
+    steps: [
+      { id: "c1", type: "spawn", output: "laptop", taskType: a.type.id },
+      { id: "end", type: "assign", to: "human" },
+    ],
+  });
+  const { app, prompts } = harness(db, [reply]);
+  const def = await draftChainRule(app, { title: "Onboard Dana", description: "order a laptop" });
+  expect(def.steps[0]?.type).toBe("spawn");
+  expect(prompts[0]).toContain("Onboard Dana");
+  expect(prompts[0]).toContain("Order laptop");
 });

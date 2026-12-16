@@ -40,6 +40,7 @@ import {
   type SuspendedRun,
   type ToolCaller,
 } from "./rule/executor";
+import { composeProposal, type ChainProposal } from "./triage/compose";
 import { findChainCycle, listSpawnSteps, needsResult, validateChain, type ChainTypeInfo } from "./rule/chain";
 import type { RuleDefinition, WaitOutcome } from "./domain/rule";
 import {
@@ -235,6 +236,8 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
   }
 
   if (outcome.kind === "new_type") {
+    const proposal = await proposeChain(deps, task);
+    if (proposal) context.chainProposal = proposal;
     const type = insertTaskType(deps.db, {
       name: outcome.proposal.name,
       description: outcome.proposal.description,
@@ -260,6 +263,21 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
   });
   auditTriage(deps, matched, result);
   return processTask(deps, matched);
+}
+
+/** Asks for a chain of existing runnable types when there are at least two;
+ *  a failed call is logged and onboarding goes on as it always has. */
+async function proposeChain(deps: AppDeps, task: Task): Promise<ChainProposal | null> {
+  const runnable = chainTypeInfo(deps).filter((t) => t.hasActiveRule);
+  if (runnable.length < 2) return null;
+  const byId = new Map(listTaskTypes(deps.db).map((t) => [t.id, t]));
+  const types = runnable.map((t) => ({ id: t.id, name: t.name, description: byId.get(t.id)?.description ?? "" }));
+  try {
+    return await composeProposal(deps.provider, task, types);
+  } catch (error) {
+    console.error(`[orchestrator] chain proposal for task ${task.id} failed:`, error);
+    return null;
+  }
 }
 
 /** Keeps the latest triage urgency signal on the task, so a later type
@@ -1283,6 +1301,7 @@ export async function onboardType(
     description,
     tools: deps.mcp.listTools(),
     models: modelCatalog(deps.modelProvider),
+    chainTypes: chainTypeInfo(deps),
     ...(active
       ? { previousRule: { definition: active.definition, hints: listHintsForRule(deps.db, active.id) } }
       : {}),
@@ -1290,6 +1309,34 @@ export async function onboardType(
 
   const definition = await buildRule(deps.provider, buildInput);
   return insertRule(deps.db, { typeId, definition });
+}
+
+/**
+ * Drafts a chain rule for a one-off: the builder runs against a synthetic,
+ * unsaved type carrying the user's title and description, with the full chain
+ * catalogue so it can spawn existing types.
+ */
+export async function draftChainRule(
+  deps: AppDeps,
+  input: { title: string; description: string },
+): Promise<RuleDefinition> {
+  const now = new Date(deps.now?.() ?? Date.now()).toISOString();
+  return buildRule(deps.provider, {
+    type: {
+      id: "",
+      name: input.title,
+      description: input.description,
+      examples: [],
+      status: "proposed",
+      defaultPriority: "normal",
+      createdAt: now,
+      updatedAt: now,
+    },
+    description: input.description,
+    tools: deps.mcp.listTools(),
+    models: modelCatalog(deps.modelProvider),
+    chainTypes: chainTypeInfo(deps),
+  });
 }
 
 /** Runs the newly active rule over every task of its type that was waiting. */
