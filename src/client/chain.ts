@@ -51,3 +51,9 @@ export function writeToolsFromError(error: unknown): string[] | null {
   const required = body?.required;
   return Array.isArray(required) && required.every((r) => typeof r === "string") ? (required as string[]) : null;
 }
+
+/** The waiting panel's "Ends when ..." line; a chain wait also ends when its current step does. */
+export function waitEndsText(ends: string[], isChainWait: boolean): string {
+  const all = isChainWait ? ["the current step finishes", ...ends] : ends;
+  return `Ends when ${all.join(", or when ")}.`;
+}

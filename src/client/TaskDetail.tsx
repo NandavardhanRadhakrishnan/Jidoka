@@ -4,10 +4,10 @@ import type { Hint } from "../domain/hint";
 import { PRIORITIES, type Priority } from "../domain/priority";
 import { api, type HandoffTarget } from "./api";
 import { Handoff, openUrlTargets } from "./Handoff";
-import { daysUntil, deadlineUrgency, priorityBadge, readContextWait, showsHandoff, taskAge, waitDueLabel } from "./columns";
+import { daysUntil, deadlineUrgency, priorityBadge, readChainProgress, readContextWait, showsHandoff, taskAge, waitDueLabel } from "./columns";
 import { Icon } from "./icons";
 import { ChainPanel } from "./ChainPanel";
-import { noteLabelFor, noteRequiredFor } from "./chain";
+import { noteLabelFor, noteRequiredFor, waitEndsText } from "./chain";
 import { SelectTrigger } from "./SelectTrigger";
 import { TaskPeople } from "./TaskPeople";
 
@@ -923,7 +923,7 @@ export function TaskDetail({
                   </div>
                   {wait.note && <p style={{ fontSize: 13 }}>{wait.note}</p>}
                   <p className="text-muted" style={{ fontSize: 12 }}>
-                    Ends when {ends.join(", or when ")}.
+                    {waitEndsText(ends, readChainProgress(task.context) !== null)}
                   </p>
                   {showsHandoff(task.state, handoff) && (
                     <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />

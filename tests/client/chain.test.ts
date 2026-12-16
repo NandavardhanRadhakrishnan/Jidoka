@@ -96,3 +96,17 @@ describe("writeToolsFromError", () => {
     expect(writeToolsFromError(new Error("x"))).toBeNull();
   });
 });
+
+import { waitEndsText } from "../../src/client/chain";
+
+describe("waitEndsText", () => {
+  test("ordinary wait lists its end conditions", () => {
+    expect(waitEndsText(["a reply arrives", "you mark it done"], false)).toBe("Ends when a reply arrives, or when you mark it done.");
+  });
+  test("chain wait with no conditions ends with the current step", () => {
+    expect(waitEndsText([], true)).toBe("Ends when the current step finishes.");
+  });
+  test("ordinary wait with none keeps the old shape", () => {
+    expect(waitEndsText([], false)).toBe("Ends when .");
+  });
+});
