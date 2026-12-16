@@ -5,7 +5,7 @@ import { modelCatalog } from "./ai/models";
 import type { Assignee, Task, TaskState } from "./domain/task";
 import type { Rule } from "./domain/rule";
 import { resolvePriority, type Priority } from "./domain/priority";
-import { getTask, listTasks, updateTask, deleteTask, findTaskBySource, insertTask, listChildren } from "./repo/tasks";
+import { getTask, listTasks, updateTask, deleteTask, insertTask, listChildren } from "./repo/tasks";
 import { getItemRow, repointTask, rowForTaskKey } from "./repo/sourceItems";
 import { moveParticipants } from "./repo/participants";
 import { recordAudit } from "./repo/audit";
@@ -313,6 +313,8 @@ async function triageAndAssign(deps: AppDeps, task: Task): Promise<Task> {
  *  no-op: re-triage is meant to catch drift, not to force every open task
  *  under a type through a fresh rule run whenever its description is edited. */
 export async function retriageTask(deps: AppDeps, task: Task): Promise<Task> {
+  // A chain child's type is fixed by the step that spawned it.
+  if (task.parentId) return task;
   const result = await triageTask(deps.provider, task, listTaskTypes(deps.db), getResolvedIdentity(deps.db, task.sourceId));
   if (result.outcome.kind === "matched" && result.outcome.typeId === task.typeId) {
     auditTriage(deps, task, result, { retriage: true, unchanged: true });
@@ -342,7 +344,7 @@ const OPEN_FOR_RETRIAGE = new Set<TaskState>([
  *  for why those two don't need a real triage call. */
 export async function retriageOpenTasksForType(deps: AppDeps, typeId: string): Promise<void> {
   const targets = listTasks(deps.db).filter(
-    (t) => t.typeId === typeId && OPEN_FOR_RETRIAGE.has(t.state),
+    (t) => t.typeId === typeId && OPEN_FOR_RETRIAGE.has(t.state) && !t.parentId,
   );
   for (const task of targets) {
     await retriageTask(deps, task);
@@ -531,6 +533,9 @@ async function settleRun(
 /** The `sourceId` of every task a chain spawns. */
 const CHAIN_SOURCE = "chain";
 
+/** States a chain child cannot continue from; its step is over. */
+const CHAIN_CHILD_FINAL = new Set<TaskState>(["done", "failed", "dismissed"]);
+
 /** How many chain parents may stand above a task that spawns another. */
 const MAX_CHAIN_DEPTH = 5;
 
@@ -558,7 +563,10 @@ type SpawnRequest = NonNullable<SuspendedRun["spawn"]>;
  *
  * `parent` is the parent as it should be saved: its `context` and `assignee`
  * are written with the chain's `context.wait` added. `suspended` is the run to
- * store in the wait row. A retry passes the stored suspension and `attempt + 1`.
+ * store in the wait row. `attempt` is the lowest attempt a new child may get:
+ * the step's latest child is reused while it is not in a final state, and
+ * otherwise the new child is attempt `max(attempt, latest + 1)`. A retry
+ * passes the stored suspension and `wait.attempt + 1`.
  *
  * Throws (leaving nothing written) when the chain is nested too deep or the
  * spawned type is missing or has no active rule. After commit it audits the
@@ -589,16 +597,27 @@ function createChainChild(
   // A spawn inside a called rule is not among this rule's own steps.
   const index = at >= 0 ? at + 1 : 1;
   const total = Math.max(steps.length, index);
-  const externalId = `${parent.id}:${spawn.stepId}:${attempt}`;
 
-  const { child, parked, created, first } = deps.db.transaction(() => {
-    const existing = findTaskBySource(deps.db, CHAIN_SOURCE, externalId);
-    const first = listChildren(deps.db, parent.id).length === 0;
+  const { child, parked, created, first, attemptNo } = deps.db.transaction(() => {
+    const children = listChildren(deps.db, parent.id);
+    const first = children.length === 0;
+    // The step's latest attempt is reused while it is still open (the same
+    // spawn settled again); once it has ended, this is a new pass (a rerun of
+    // a reopened parent, or a retry) and gets the next attempt.
+    let latest: Task | null = null;
+    for (const c of children) {
+      if (c.chainStep?.stepId !== spawn.stepId) continue;
+      if (!latest || c.chainStep.attempt > latest.chainStep!.attempt) latest = c;
+    }
+    const existing = latest && !CHAIN_CHILD_FINAL.has(latest.state) ? latest : null;
+    const attemptNo = existing
+      ? existing.chainStep!.attempt
+      : Math.max(attempt, (latest?.chainStep?.attempt ?? 0) + 1);
     const child =
       existing ??
       insertTask(deps.db, {
         sourceId: CHAIN_SOURCE,
-        externalId,
+        externalId: `${parent.id}:${spawn.stepId}:${attemptNo}`,
         title: spawn.title ?? `${type.name}: ${parent.title}`,
         body: spawn.brief ?? parent.body,
         typeId: type.id,
@@ -607,7 +626,7 @@ function createChainChild(
           stepId: spawn.stepId,
           index,
           total,
-          attempt,
+          attempt: attemptNo,
           needsResult: needsResult(rule.definition, spawn.stepId),
         },
         context: { parent: { id: parent.id, stepId: spawn.stepId }, chain: spawn.chain },
@@ -617,7 +636,7 @@ function createChainChild(
       ruleId: rule.id,
       suspended: { ...suspended, who: child.title },
       childTaskId: child.id,
-      attempt,
+      attempt: attemptNo,
     });
     const parked = updateTask(deps.db, parent.id, {
       context: {
@@ -634,7 +653,7 @@ function createChainChild(
       assignee: parent.assignee,
       state: "waiting",
     });
-    return { child, parked, created: !existing, first };
+    return { child, parked, created: !existing, first, attemptNo };
   })();
 
   const start = created || child.state === "ingested";
@@ -644,7 +663,7 @@ function createChainChild(
     recordAudit(deps.db, {
       ...audit,
       kind: "chain_step_started",
-      data: { stepId: spawn.stepId, index, total, attempt, childTaskId: child.id, taskType: type.id },
+      data: { stepId: spawn.stepId, index, total, attempt: attemptNo, childTaskId: child.id, taskType: type.id },
     });
     runInBackground(startChainChild(deps, child));
   }

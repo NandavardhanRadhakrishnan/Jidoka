@@ -3,12 +3,22 @@ import { openDb, migrate } from "../src/db";
 import { insertTask, getTask, updateTask, listChildren } from "../src/repo/tasks";
 import { insertTaskType } from "../src/repo/taskTypes";
 import { insertRule, activateRule } from "../src/repo/rules";
-import { getWait } from "../src/repo/taskWaits";
+import { deleteWait, getWait } from "../src/repo/taskWaits";
 import { listAudit } from "../src/repo/audit";
 import type { RuleDefinition, RuleStep } from "../src/domain/rule";
 import type { Task } from "../src/domain/task";
 import type { AiProvider } from "../src/ai/provider";
-import { runRuleForTask, getDependents, settleBackgroundDrains, type AppDeps } from "../src/orchestrator";
+import {
+  runRuleForTask,
+  getDependents,
+  settleBackgroundDrains,
+  onTaskChanged,
+  completeTask,
+  retriageTask,
+  retriageOpenTasksForType,
+  type AppDeps,
+} from "../src/orchestrator";
+import { updateTaskType } from "../src/repo/taskTypes";
 
 function freshDb() {
   const db = openDb(":memory:");
@@ -31,6 +41,7 @@ function harness(db: Db, replies: string[] = []) {
       return { text: replies[i++] ?? "", toolCalls: [] };
     },
   };
+  const providerCalls = () => i;
   const app: AppDeps = {
     db,
     provider,
@@ -38,7 +49,7 @@ function harness(db: Db, replies: string[] = []) {
     mcp: { listTools: () => [], callTool: async (_s, tool) => `${tool} ok` },
     now: () => T0,
   };
-  return { app };
+  return { app, providerCalls };
 }
 
 const toHuman: RuleDefinition = { steps: [{ id: "h", type: "assign", to: "human" }] };
@@ -295,4 +306,99 @@ test("a child whose own rule spawns becomes a parent in turn", async () => {
   const grandchildren = listChildren(db, mid.id);
   expect(grandchildren).toHaveLength(1);
   expect(getTask(db, grandchildren[0]!.id)?.state).toBe("assigned_human");
+});
+
+const RELEVANT = JSON.stringify({ relevant: true });
+
+test("a reopened parent whose earlier child is done spawns a new attempt and parks on it", async () => {
+  const db = freshDb();
+  const { app } = harness(db, [RELEVANT]);
+  const { parent } = setup(db);
+
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const first = listChildren(db, parent.id)[0]!;
+  completeTask(app, first.id, "laptop ordered");
+  await settleBackgroundDrains();
+  // The parent's chain ran to its end (what Task 5's resume will do).
+  deleteWait(db, parent.id);
+  updateTask(db, parent.id, { state: "done", assignee: "human" });
+
+  // A new message on the parent reopens it and reruns its rule from the top.
+  await onTaskChanged(app, getTask(db, parent.id)!, [
+    { key: "m2", occurredAt: "2026-12-02T00:00:00.000Z", title: "Re: Onboard Dana", body: "Start moved" },
+  ]);
+  await settleBackgroundDrains();
+
+  const children = listChildren(db, parent.id);
+  expect(children).toHaveLength(2);
+  const second = getTask(db, children[1]!.id)!;
+  expect(second.id).not.toBe(first.id);
+  expect(second.externalId).toBe(`${parent.id}:s1:2`);
+  expect(second.chainStep?.attempt).toBe(2);
+  expect(second.state).toBe("assigned_human");
+  expect(getTask(db, first.id)?.state).toBe("done");
+
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  const wait = getWait(db, parent.id)!;
+  expect(wait.childTaskId).toBe(second.id);
+  expect(wait.attempt).toBe(2);
+  expect(getTask(db, parent.id)?.context.wait).toMatchObject({ chain: { childTaskId: second.id } });
+  expect(audits(db, parent.id, "chain_step_started").map((e) => e.data.attempt)).toEqual([2, 1]);
+});
+
+test("a failed latest attempt is not reused; the next attempt is, while it is open", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const first = listChildren(db, parent.id)[0]!;
+  updateTask(db, first.id, { state: "failed" });
+
+  await runRuleForTask(app, getTask(db, parent.id)!);
+  await settleBackgroundDrains();
+  const afterFail = listChildren(db, parent.id);
+  expect(afterFail).toHaveLength(2);
+  const second = afterFail[1]!;
+  expect(second.chainStep?.attempt).toBe(2);
+  expect(getWait(db, parent.id)?.childTaskId).toBe(second.id);
+
+  await runRuleForTask(app, getTask(db, parent.id)!);
+  await settleBackgroundDrains();
+  expect(listChildren(db, parent.id)).toHaveLength(2);
+  expect(getWait(db, parent.id)?.childTaskId).toBe(second.id);
+  expect(getWait(db, parent.id)?.attempt).toBe(2);
+});
+
+test("re-triage never touches a chain child's fixed type", async () => {
+  const db = freshDb();
+  const { a, b, parent } = setup(db);
+  const reclassify = JSON.stringify({ scores: [{ typeId: b.type.id, confidence: 0.95 }], proposal: null });
+  const { app, providerCalls } = harness(db, [reclassify, reclassify]);
+
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = listChildren(db, parent.id)[0]!;
+  // An ordinary task of the same type, which the same reply does move.
+  const plain = updateTask(db, insertTask(db, { ...sample, externalId: "plain" }).id, {
+    typeId: a.type.id,
+    state: "assigned_human",
+    assignee: "human",
+  });
+
+  updateTaskType(db, a.type.id, { description: "Laptops and other hardware" });
+  await retriageOpenTasksForType(app, a.type.id);
+  await settleBackgroundDrains();
+
+  expect(providerCalls()).toBe(1);
+  expect(getTask(db, plain.id)?.typeId).toBe(b.type.id);
+  expect(getTask(db, child.id)?.typeId).toBe(a.type.id);
+  expect(getTask(db, child.id)?.state).toBe("assigned_human");
+
+  const direct = await retriageTask(app, getTask(db, child.id)!);
+  expect(direct.typeId).toBe(a.type.id);
+  expect(providerCalls()).toBe(1);
+  expect(audits(db, child.id, "triaged")).toHaveLength(0);
 });
