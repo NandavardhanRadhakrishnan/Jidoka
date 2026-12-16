@@ -6,6 +6,8 @@ import { api, type HandoffTarget } from "./api";
 import { Handoff, openUrlTargets } from "./Handoff";
 import { daysUntil, deadlineUrgency, priorityBadge, readContextWait, showsHandoff, taskAge, waitDueLabel } from "./columns";
 import { Icon } from "./icons";
+import { ChainPanel } from "./ChainPanel";
+import { noteLabelFor, noteRequiredFor } from "./chain";
 import { SelectTrigger } from "./SelectTrigger";
 import { TaskPeople } from "./TaskPeople";
 
@@ -657,14 +659,18 @@ export function TaskDetail({
   onChanged,
   onClose,
   onMarkDuplicate,
+  onOpenTask,
 }: {
   task: Task;
   allTasks: Task[];
   onChanged: () => Promise<void>;
   onClose: () => void;
   onMarkDuplicate: (ofTaskId: string) => Promise<void>;
+  /** Opens another task in this drawer (a chain's parent or step). */
+  onOpenTask: (taskId: string) => void;
 }) {
   const [note, setNote] = useState("");
+  const noteRequired = noteRequiredFor(task, allTasks.find((t) => t.id === task.parentId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<HandoffTarget[] | null>(
@@ -895,6 +901,8 @@ export function TaskDetail({
 
           {typeof task.context.error === "string" && <p className="error-text">Rule failed: {task.context.error}</p>}
 
+          <ChainPanel task={task} allTasks={allTasks} onOpenTask={onOpenTask} onChanged={onChanged} />
+
           {task.state === "waiting" &&
             (() => {
               const wait = readContextWait(task.context);
@@ -943,11 +951,17 @@ export function TaskDetail({
               {showsHandoff(task.state, handoff) && (
                 <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />
               )}
+              {noteRequired && (
+                <div className="field">
+                  <label>{noteLabelFor(task)}</label>
+                  <textarea className="input" rows={3} value={note} placeholder="Write what you found or decided" onChange={(e) => setNote(e.target.value)} />
+                </div>
+              )}
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <button className="btn btn-primary" disabled={busy} onClick={() => void pickUp()}>
                   {task.context.pickedUpAt ? "Open everything again" : "Pick up"}
                 </button>
-                <button className="btn btn-secondary" disabled={busy} onClick={() => void act(() => api.completeTask(task.id, note))}>
+                <button className="btn btn-secondary" disabled={busy || (noteRequired && note.trim() === "")} onClick={() => void act(() => api.completeTask(task.id, note))}>
                   Mark done
                 </button>
               </div>

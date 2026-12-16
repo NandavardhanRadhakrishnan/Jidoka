@@ -4,6 +4,7 @@ import type { ModelOption, TypeWithRules } from "./api";
 import type { ToolSpec } from "../ai/provider";
 import { TOOL_SEPARATOR, splitToolName } from "../mcp/names";
 import { Icon, stepKindIcon, stepKindColors, toolPerm } from "./icons";
+import { spawnableTypes, earlierSpawnOutputs } from "./chain";
 
 let nextId = 1;
 function freshStepId(): string {
@@ -32,7 +33,7 @@ function defaultStep(type: RuleStep["type"]): RuleStep {
   }
 }
 
-const STEP_TYPES: RuleStep["type"][] = ["ai", "agent", "mcp_tool", "branch", "assign", "call_rule", "wait"];
+const STEP_TYPES: RuleStep["type"][] = ["ai", "agent", "mcp_tool", "branch", "assign", "call_rule", "wait", "spawn"];
 
 interface Ctx {
   models: ModelOption[];
@@ -300,11 +301,13 @@ function StepBox({
   onChange,
   onRemove,
   ctx,
+  siblings,
 }: {
   step: RuleStep;
   onChange: (step: RuleStep) => void;
   onRemove: () => void;
   ctx: Ctx;
+  siblings: RuleStep[];
 }) {
   const kc = stepKindColors(step.type);
   return (
@@ -440,6 +443,8 @@ function StepBox({
 
       {step.type === "wait" && <WaitFields step={step} onChange={onChange} />}
 
+      {step.type === "spawn" && <SpawnFields step={step} onChange={onChange} ctx={ctx} siblings={siblings} />}
+
       {step.type === "call_rule" && (
         <>
           <div className="field">
@@ -536,6 +541,74 @@ function WaitFields({ step, onChange }: { step: Extract<RuleStep, { type: "wait"
   );
 }
 
+function SpawnFields({
+  step,
+  onChange,
+  ctx,
+  siblings,
+}: {
+  step: Extract<RuleStep, { type: "spawn" }>;
+  onChange: (step: RuleStep) => void;
+  ctx: Ctx;
+  siblings: RuleStep[];
+}) {
+  const types = spawnableTypes(ctx.types);
+  const passable = earlierSpawnOutputs(siblings, step.id);
+  const pass = step.pass ?? [];
+  function togglePass(key: string, checked: boolean) {
+    const next = checked ? [...pass, key] : pass.filter((k) => k !== key);
+    const { pass: _pass, ...rest } = step;
+    onChange(next.length ? { ...rest, pass: next } : rest);
+  }
+  return (
+    <>
+      <div className="field">
+        <label>Task type to run</label>
+        <select className="input" value={step.taskType} onChange={(e) => onChange({ ...step, taskType: e.target.value })}>
+          <option value="">(choose a type with an active rule)</option>
+          {types.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+          {step.taskType && !types.some((t) => t.id === step.taskType) && (
+            <option value={step.taskType}>(unavailable: {step.taskType})</option>
+          )}
+        </select>
+      </div>
+      <div className="field">
+        <label>Title (optional)</label>
+        <input className="input" value={step.title ?? ""} onChange={(e) => onChange({ ...step, title: e.target.value })} />
+      </div>
+      <div className="field">
+        <label>Brief (optional)</label>
+        <textarea className="input" rows={3} value={step.brief ?? ""} placeholder="what this step should achieve" onChange={(e) => onChange({ ...step, brief: e.target.value })} />
+      </div>
+      <div className="field">
+        <label>Pass results from earlier steps</label>
+        {passable.length === 0 && (
+          <span className="text-muted" style={{ fontSize: 12 }}>
+            no earlier spawn steps
+          </span>
+        )}
+        {passable.map((key) => (
+          <label key={key} className="tool-picker-row">
+            <input type="checkbox" checked={pass.includes(key)} onChange={(e) => togglePass(key, e.target.checked)} />
+            <span className="mono">{key}</span>
+          </label>
+        ))}
+      </div>
+      <div className="field">
+        <label>Output key</label>
+        <input className="input" value={step.output} onChange={(e) => onChange({ ...step, output: e.target.value })} />
+      </div>
+      <p className="text-muted" style={{ fontSize: 12 }}>
+        no model — logic
+      </p>
+    </>
+  );
+}
+
 function InsertStepControl({ onInsert }: { onInsert: (type: RuleStep["type"]) => void }) {
   return (
     <select
@@ -579,6 +652,7 @@ export function StepList({
           <StepBox
             step={step}
             ctx={ctx}
+            siblings={steps}
             onChange={(next) => onChange(steps.map((s, i) => (i === index ? next : s)))}
             onRemove={() => onChange(steps.filter((_, i) => i !== index))}
           />

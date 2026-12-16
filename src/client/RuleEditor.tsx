@@ -220,7 +220,7 @@ export function RuleEditor({
           </div>
 
           {view === "flow" ? (
-            <RuleFlow steps={definition.steps} tools={tools} onPick={() => setView("editor")} />
+            <RuleFlow steps={definition.steps} tools={tools} types={allTypes} onPick={() => setView("editor")} />
           ) : (
             <StepList steps={definition.steps} onChange={(steps) => setDefinition({ ...definition, steps })} ctx={{ models, tools, types: allTypes }} />
           )}

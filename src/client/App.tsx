@@ -250,10 +250,12 @@ export function App() {
 
       {selectedTask && !showingOnboarding && (
         <TaskDetail
+          key={selectedTask.id}
           task={selectedTask}
           allTasks={tasks}
           onChanged={refresh}
           onClose={() => openTask(null)}
+          onOpenTask={(id) => openTask(id)}
           onMarkDuplicate={(ofTaskId) => markDuplicate(selectedTask.id, ofTaskId)}
         />
       )}

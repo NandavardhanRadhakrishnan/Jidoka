@@ -3,7 +3,9 @@ import type { ToolSpec } from "../ai/provider";
 import { splitToolName } from "../mcp/names";
 import { Icon, stepKindIcon, stepKindColors, toolPerm } from "./icons";
 
-function stepTitle(step: RuleStep): string {
+type TypeName = { id: string; name: string };
+
+function stepTitle(step: RuleStep, types: { id: string; name: string }[] = []): string {
   switch (step.type) {
     case "ai":
       return step.prompt.slice(0, 60) || "AI step";
@@ -20,7 +22,7 @@ function stepTitle(step: RuleStep): string {
     case "wait":
       return `Wait on ${step.who || "?"}`;
     case "spawn":
-      return `Spawn ${step.taskType || "?"}`;
+      return `Run ${types.find((t) => t.id === step.taskType)?.name ?? (step.taskType || "?")}`;
   }
 }
 
@@ -50,7 +52,7 @@ function stepDetail(step: RuleStep): string {
 }
 
 function stepOutput(step: RuleStep): string {
-  if (step.type === "ai" || step.type === "agent" || step.type === "mcp_tool" || step.type === "wait") {
+  if (step.type === "ai" || step.type === "agent" || step.type === "mcp_tool" || step.type === "wait" || step.type === "spawn") {
     return step.output ? `→ context.${step.output}` : "";
   }
   return "";
@@ -88,7 +90,7 @@ function AssignOpenTags({ step }: { step: RuleStep }) {
   );
 }
 
-function FlowNode({ step, tools, onPick }: { step: RuleStep; tools: ToolSpec[]; onPick: (id: string) => void }) {
+function FlowNode({ step, tools, types, onPick }: { step: RuleStep; tools: ToolSpec[]; types: TypeName[]; onPick: (id: string) => void }) {
   const kc = stepKindColors(step.type);
   return (
     <button className="flow-step" onClick={() => onPick(step.id)}>
@@ -97,7 +99,7 @@ function FlowNode({ step, tools, onPick }: { step: RuleStep; tools: ToolSpec[]; 
         <span className="mono n">{step.type.toUpperCase()}</span>
       </span>
       <span className="content">
-        <span className="title">{stepTitle(step)}</span>
+        <span className="title">{stepTitle(step, types)}</span>
         {stepDetail(step) && <span className="detail">{stepDetail(step)}</span>}
         {stepOutput(step) && (
           <span className="mono out" style={{ color: "var(--color-accent-700)" }}>
@@ -115,12 +117,14 @@ function CaseColumn({
   label,
   steps,
   tools,
+  types,
   onPick,
   isDefault,
 }: {
   label: string;
   steps: RuleStep[];
   tools: ToolSpec[];
+  types: TypeName[];
   onPick: (id: string) => void;
   isDefault?: boolean;
 }) {
@@ -142,7 +146,7 @@ function CaseColumn({
                 {cs.type.toUpperCase()}
               </span>
             </span>
-            <span style={{ fontFamily: "var(--font-heading)", fontWeight: 800, fontSize: 13 }}>{stepTitle(cs)}</span>
+            <span style={{ fontFamily: "var(--font-heading)", fontWeight: 800, fontSize: 13 }}>{stepTitle(cs, types)}</span>
             {stepDetail(cs) && (
               <span style={{ fontSize: 11, color: "var(--color-neutral-700)", lineHeight: 1.4 }}>{stepDetail(cs)}</span>
             )}
@@ -164,10 +168,13 @@ function CaseColumn({
 export function RuleFlow({
   steps,
   tools,
+  types = [],
   onPick,
 }: {
   steps: RuleStep[];
   tools: ToolSpec[];
+  /** Resolves a spawn step's type id to its name. */
+  types?: TypeName[];
   onPick: (stepId: string) => void;
 }) {
   if (!steps.length) {
@@ -187,14 +194,14 @@ export function RuleFlow({
               </div>
               <div className="flow-cases">
                 {Object.entries(step.cases).map(([value, caseSteps]) => (
-                  <CaseColumn key={value} label={value} steps={caseSteps} tools={tools} onPick={onPick} />
+                  <CaseColumn key={value} label={value} steps={caseSteps} tools={tools} types={types} onPick={onPick} />
                 ))}
-                {step.default && <CaseColumn label="default" steps={step.default} tools={tools} onPick={onPick} isDefault />}
+                {step.default && <CaseColumn label="default" steps={step.default} tools={tools} types={types} onPick={onPick} isDefault />}
               </div>
             </div>
           ) : (
             <>
-              <FlowNode step={step} tools={tools} onPick={onPick} />
+              <FlowNode step={step} tools={tools} types={types} onPick={onPick} />
               {i < steps.length - 1 && <div className="flow-spine" />}
             </>
           )}

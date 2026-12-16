@@ -22,10 +22,13 @@ export type TestPollResult = { items: TestPollItem[]; failures: PreviewFailure[]
 /** A non-2xx response; `status` lets callers tell a 404 from other failures. */
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** The parsed response body, for callers that need more than the message (e.g. `required`). */
+  body?: unknown;
+  constructor(message: string, status: number, body?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -117,7 +120,7 @@ async function json<T>(input: string, init?: RequestInit): Promise<T> {
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
   const body = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new ApiError(body.error ?? `request failed: ${response.status}`, response.status);
+  if (!response.ok) throw new ApiError(body.error ?? `request failed: ${response.status}`, response.status, body);
   return body;
 }
 
