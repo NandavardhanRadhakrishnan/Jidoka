@@ -408,9 +408,11 @@ export async function runRuleForTask(
   const active = rule ?? ruleForTask(deps, task);
   if (!active) return updateTask(deps.db, task.id, { state: "needs_onboarding" });
 
+  // A chain proposal only matters while onboarding waits on the person; once a rule runs it is spent.
+  const { chainProposal: _spent, ...ruleContext } = task.context;
   const running = updateTask(deps.db, task.id, {
     state: "processing",
-    context: { isFollowUp: "false", ...carryPendingChange(deps, task.id, task.context) },
+    context: { isFollowUp: "false", ...carryPendingChange(deps, task.id, ruleContext) },
   });
 
   return settleRun(deps, task, running, active, () =>
@@ -1453,8 +1455,10 @@ export async function saveOneOffChain(
       task.state === "needs_onboarding" &&
       listRules(deps.db, proposedTypeId).length === 0 &&
       !listTasks(deps.db).some((t) => t.id !== taskId && t.typeId === proposedTypeId);
+    const { chainProposal: _spent, ...context } = task.context;
     const saved = updateTask(deps.db, taskId, {
       chainRuleId: rule.id,
+      context,
       ...(removedType ? { typeId: null } : {}),
     });
     if (removedType && proposedTypeId) deleteTaskType(deps.db, proposedTypeId);

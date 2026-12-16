@@ -1484,3 +1484,31 @@ test("re-triage into new_type with a fresh proposal replaces the old one", async
   const result = await retriageTask(app, holdingProposal(db));
   expect(getTask(db, result.id)?.context.chainProposal).toEqual(fresh);
 });
+
+test("saveOneOffChain drops the stored chain proposal", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type: laptop } = typeWithRule(db, "Order laptop");
+  const { task } = proposedTask(db, "p-prop");
+  updateTask(db, task.id, { context: { keep: "me", chainProposal: { steps: [{ typeId: laptop.id, reason: "r" }] } } });
+
+  await saveOneOffChain(app, task.id, chainOf(laptop.id));
+  await settleBackgroundDrains();
+
+  const stored = getTask(db, task.id)!;
+  expect(stored.context.chainProposal).toBeUndefined();
+  expect(stored.context.keep).toBe("me");
+});
+
+test("running a rule for a task drops a leftover chain proposal (permanent save path)", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { type } = typeWithRule(db, "Plain");
+  const task = updateTask(db, insertTask(db, { ...sample, externalId: "p-perm" }).id, {
+    typeId: type.id,
+    context: { chainProposal: { steps: [{ typeId: type.id, reason: "r" }] } },
+  });
+  await runRuleForTask(app, task);
+  await settleBackgroundDrains();
+  expect(getTask(db, task.id)!.context.chainProposal).toBeUndefined();
+});

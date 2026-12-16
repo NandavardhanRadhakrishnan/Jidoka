@@ -51,6 +51,9 @@ const INTERNAL_KEYS = new Set([
   "urgency",
   "priorityOverride",
   "wait",
+  "chainProposal",
+  "chainStop",
+  "parent",
 ]);
 
 function kindBadgeLabel(type: string): string {
