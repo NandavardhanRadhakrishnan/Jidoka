@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { splitToolName } from "../mcp/names";
 import { writeToolsFromError } from "./chain";
 
@@ -13,8 +13,14 @@ export function SaveChoice({
   onPermanent,
   onOneOff,
   onCancel,
+  children,
+  permanentDisabled = false,
 }: {
   typeName: string;
+  /** Extra fields shown above the choice (the new-task dialog asks for the type's name here). */
+  children?: ReactNode;
+  /** Holds the permanent choice back until its extra fields are filled in. */
+  permanentDisabled?: boolean;
   /** Write tools the rule can use, as far as the client can tell. */
   writeTools: string[];
   /** Save and activate as the type's rule. */
@@ -53,6 +59,7 @@ export function SaveChoice({
       <div className="dialog" role="dialog" aria-label="Save this chain" style={{ width: "min(520px, 100%)" }}>
         <span className="dialog-title">Save this chain</span>
         <p className="dialog-body">Should every task of this type run it, or only this one?</p>
+        {children}
         {required.length > 0 && (
           <label className="field" style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
             <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} style={{ marginTop: 3 }} />
@@ -81,7 +88,7 @@ export function SaveChoice({
           >
             Just this task
           </button>
-          <button className="btn btn-primary" disabled={busy || blocked} onClick={() => void choose(() => onPermanent(required))}>
+          <button className="btn btn-primary" disabled={busy || blocked || permanentDisabled} onClick={() => void choose(() => onPermanent(required))}>
             Make this the rule for {typeName}
           </button>
         </div>

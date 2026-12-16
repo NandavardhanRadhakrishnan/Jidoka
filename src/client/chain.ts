@@ -1,6 +1,6 @@
 import type { Task } from "../domain/task";
 import type { RuleStep } from "../domain/rule";
-import { ApiError, type ChainStepView } from "./api";
+import { ApiError, type ChainSave, type ChainStepView } from "./api";
 import { readChainProgress } from "./columns";
 
 /** Label and CSS class for one stepper entry. */
@@ -87,6 +87,17 @@ export function composeInputFromSteps(
 ): { steps: { typeId: string }[] } | null {
   const ticked = steps.filter((s) => s.ticked).map((s) => ({ typeId: s.typeId }));
   return ticked.length > 0 ? { steps: ticked } : null;
+}
+
+/** The new-task dialog's second mode. A placeholder label: reword it here and it changes everywhere. */
+export const SEVERAL_LABEL = "Several steps";
+
+/** The `save` payload of a started chain; null when a permanent save lacks a name or description (the server requires both). */
+export function chainSaveFor(kind: "one_off" | "type", name: string, description: string): ChainSave | null {
+  if (kind === "one_off") return { kind: "one_off" };
+  const n = name.trim();
+  const d = description.trim();
+  return n && d ? { kind: "type", name: n, description: d } : null;
 }
 
 /** Whether a rule starts a chain: it has a spawn step, at the top level or inside a branch. */
