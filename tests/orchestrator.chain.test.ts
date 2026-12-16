@@ -23,6 +23,9 @@ import {
   wakeDueWaits,
   buildChainResult,
   ChainNoteRequired,
+  retryChainStep,
+  skipChainStep,
+  abandonChain,
   type AppDeps,
 } from "../src/orchestrator";
 import { updateTaskType } from "../src/repo/taskTypes";
@@ -855,4 +858,204 @@ test("buildChainResult keeps step outputs, the note and draft links, and nothing
     outputs: { summary: "short", found: "it", fetched: "{}", answer: "replied" },
     drafts: [{ taskId: child.id, label: "Reply to Dana" }],
   });
+});
+
+// ---- Task 6: retry, skip, abandon ----
+
+/** Runs `definition` on a fresh parent and fails its first child, which stops the chain. */
+async function stoppedChain(db: Db, app: AppDeps, definition: (a: string, b: string) => RuleDefinition) {
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const parentType = typeWithRule(db, "New hire", definition(a.type.id, b.type.id));
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+  updateTask(db, child.id, { state: "failed", context: { ...child.context, error: "laptop out of stock" } });
+  await wakeDueWaits(app);
+  await settleBackgroundDrains();
+  expect(getTask(db, parent.id)?.state).toBe("chain_stopped");
+  return { a, b, parent: getTask(db, parent.id)!, child: getTask(db, child.id)! };
+}
+
+const oneStep = (a: string): RuleDefinition => chainOf(a);
+
+test("retrying a stopped step creates attempt 2, parks the parent on it, and its completion resumes the chain", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent, child } = await stoppedChain(db, app, oneStep);
+
+  const retried = await retryChainStep(app, parent.id);
+  expect(retried.state).toBe("waiting");
+  expect(retried.context.chainStop).toBeUndefined();
+  await settleBackgroundDrains();
+
+  const children = listChildren(db, parent.id);
+  expect(children).toHaveLength(2);
+  const second = children.find((c) => c.id !== child.id)!;
+  expect(second.chainStep?.attempt).toBe(2);
+  expect(second.chainStep?.stepId).toBe("s1");
+  expect(second.externalId.endsWith(":2")).toBe(true);
+  expect(getTask(db, second.id)?.state).toBe("assigned_human");
+  expect(getTask(db, child.id)?.state).toBe("failed");
+
+  const wait = getWait(db, parent.id)!;
+  expect(wait.childTaskId).toBe(second.id);
+  expect(wait.attempt).toBe(2);
+  expect(wait.stoppedReason).toBeNull();
+  const live = getTask(db, parent.id)!;
+  expect(live.state).toBe("waiting");
+  expect(live.context.chainStop).toBeUndefined();
+  expect(audits(db, parent.id, "chain_step_retried")).toHaveLength(1);
+
+  completeTask(app, second.id);
+  await settleBackgroundDrains();
+  const finished = getTask(db, parent.id)!;
+  expect(finished.state).toBe("assigned_human");
+  expect(finished.context.chain).toEqual({ step1: { status: "done", outputs: {}, drafts: [] } });
+  expect(getWait(db, parent.id)).toBeNull();
+});
+
+test("a retry whose step type lost its active rule throws and leaves the chain stopped", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent, a } = await stoppedChain(db, app, oneStep);
+  db.query("UPDATE rules SET status = 'superseded' WHERE id = ?").run(a.rule.id);
+
+  await expect(retryChainStep(app, parent.id)).rejects.toThrow("has no active rule");
+  expect(getTask(db, parent.id)?.state).toBe("chain_stopped");
+  expect(getTask(db, parent.id)?.context.chainStop).toBeDefined();
+  expect(getWait(db, parent.id)?.stoppedReason).toBe("laptop out of stock");
+  expect(listChildren(db, parent.id)).toHaveLength(1);
+  expect(audits(db, parent.id, "chain_step_retried")).toHaveLength(0);
+});
+
+test("skipping a stopped step resumes with status skipped, and a branch on it takes the skipped case", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent, child } = await stoppedChain(db, app, (a) => ({
+    steps: [
+      spawn("s1", "step1", a),
+      {
+        id: "b",
+        type: "branch",
+        on: "step1",
+        cases: { skipped: [{ id: "was-skipped", type: "assign", to: "human" }] },
+        default: [{ id: "was-done", type: "assign", to: "human" }],
+      },
+    ],
+  }));
+
+  await skipChainStep(app, parent.id);
+  await settleBackgroundDrains();
+
+  const finished = getTask(db, parent.id)!;
+  expect(finished.state).toBe("assigned_human");
+  expect(finished.context.chain).toEqual({ step1: { status: "skipped" } });
+  expect(finished.context.step1).toBe("skipped");
+  expect(finished.context.chainStop).toBeUndefined();
+  const log = finished.context.ruleLog as { stepId: string }[];
+  expect(log.some((e) => e.stepId === "was-skipped")).toBe(true);
+  expect(log.some((e) => e.stepId === "was-done")).toBe(false);
+  expect(getWait(db, parent.id)).toBeNull();
+  expect(audits(db, parent.id, "chain_step_skipped")).toHaveLength(1);
+  expect(audits(db, parent.id, "chain_step_done")).toHaveLength(0);
+  expect(listChildren(db, parent.id)).toHaveLength(1);
+  expect(getTask(db, child.id)?.state).toBe("failed");
+});
+
+test("abandoning a stopped chain dismisses the parent and creates or touches no child", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const c = typeWithRule(db, "Book intro");
+  const parentType = typeWithRule(db, "New hire", {
+    steps: [
+      spawn("s1", "step1", a.type.id),
+      spawn("s2", "step2", b.type.id),
+      spawn("s3", "step3", c.type.id),
+      { id: "end", type: "assign", to: "human" },
+    ],
+  });
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const first = onlyChild(db, parent.id);
+  completeTask(app, first.id, "ordered");
+  await settleBackgroundDrains();
+  const second = onlyChild(db, parent.id, 1);
+  updateTask(db, second.id, { state: "failed", context: { ...second.context, error: "no seat" } });
+  await wakeDueWaits(app);
+  await settleBackgroundDrains();
+  expect(getTask(db, parent.id)?.state).toBe("chain_stopped");
+
+  const abandoned = abandonChain(app, parent.id);
+  await settleBackgroundDrains();
+
+  expect(abandoned.state).toBe("dismissed");
+  expect(abandoned.context.chainStop).toBeUndefined();
+  expect(getTask(db, parent.id)?.state).toBe("dismissed");
+  expect(getWait(db, parent.id)).toBeNull();
+  expect(listChildren(db, parent.id)).toHaveLength(2);
+  expect(getTask(db, first.id)?.state).toBe("done");
+  expect(getTask(db, second.id)?.state).toBe("failed");
+  expect(audits(db, parent.id, "chain_abandoned")).toHaveLength(1);
+});
+
+test("retry, skip and abandon throw on a parent whose chain is not stopped", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const plain = insertTask(db, { ...sample, externalId: "plain" });
+
+  for (const id of [parent.id, plain.id, "no-such-task"]) {
+    await expect(retryChainStep(app, id)).rejects.toThrow("task has no stopped chain step");
+    await expect(skipChainStep(app, id)).rejects.toThrow("task has no stopped chain step");
+    expect(() => abandonChain(app, id)).toThrow("task has no stopped chain step");
+  }
+  await settleBackgroundDrains();
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  expect(getWait(db, parent.id)?.stoppedReason).toBeNull();
+  expect(listChildren(db, parent.id)).toHaveLength(1);
+
+  // A stopped wait row under a parent that is not chain_stopped is not a stopped chain either.
+  markWaitStopped(db, parent.id, "dismissed");
+  await expect(retryChainStep(app, parent.id)).rejects.toThrow("task has no stopped chain step");
+  await expect(skipChainStep(app, parent.id)).rejects.toThrow("task has no stopped chain step");
+  expect(() => abandonChain(app, parent.id)).toThrow("task has no stopped chain step");
+  expect(getWait(db, parent.id)).not.toBeNull();
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+});
+
+test("resumeWait with fromStopped never claims a live chain wait", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+
+  expect(await resumeWait(app, parent.id, "done", "human", { status: "skipped" }, { fromStopped: true })).toBeNull();
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  expect(getWait(db, parent.id)?.childTaskId).toBe(onlyChild(db, parent.id).id);
+});
+
+test("completing a stopped parent by hand deletes its wait and its chainStop", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = await stoppedChain(db, app, oneStep);
+
+  const done = completeTask(app, parent.id, "handled it myself");
+  await settleBackgroundDrains();
+
+  expect(done.state).toBe("done");
+  expect(done.context.chainStop).toBeUndefined();
+  expect(getTask(db, parent.id)?.context.chainStop).toBeUndefined();
+  expect(getWait(db, parent.id)).toBeNull();
+  const cancelled = audits(db, parent.id, "wait_cancelled");
+  expect(cancelled).toHaveLength(1);
+  expect(cancelled[0]!.data.reason).toBe("completed");
+  expect(listChildren(db, parent.id)).toHaveLength(1);
 });

@@ -873,7 +873,8 @@ export function waitHasSendInFlight(deps: AppDeps, taskId: string): boolean {
  * A chain wait (one parked on a child task) ends only with that child's
  * result: without `chainResult`, or with `options.childTaskId` naming a child
  * that is no longer the wait's, it returns null and leaves the row alone. A
- * stopped chain wait is never claimed here.
+ * stopped chain wait is claimed only with `options.fromStopped` (a skip), from
+ * a parent in `chain_stopped`; `fromStopped` claims nothing else.
  */
 export async function resumeWait(
   deps: AppDeps,
@@ -881,13 +882,15 @@ export async function resumeWait(
   outcome: WaitOutcome,
   actor: "timer" | "source" | "human" | "system",
   chainResult?: ChainResult,
-  options: { childTaskId?: string } = {},
+  options: { childTaskId?: string; fromStopped?: boolean } = {},
 ): Promise<Task | null> {
   // Checked and claimed with no await in between, so a send, a stop or a new
   // child attempt cannot slip into the gap.
   if (waitHasSendInFlight(deps, taskId)) return null;
   const pending = getWait(deps.db, taskId);
-  if (!pending || pending.stoppedReason) return null;
+  if (!pending) return null;
+  const fromStopped = options.fromStopped === true;
+  if (Boolean(pending.stoppedReason) !== fromStopped) return null;
   const isChain = Boolean(pending.suspended.spawn || pending.childTaskId);
   if (isChain !== Boolean(chainResult)) return null;
   if (options.childTaskId !== undefined && pending.childTaskId !== options.childTaskId) return null;
@@ -895,7 +898,7 @@ export async function resumeWait(
   if (!wait) return null;
   const task = getTask(deps.db, taskId);
   if (!task) return null;
-  if (task.state !== "waiting") {
+  if (task.state !== (fromStopped ? "chain_stopped" : "waiting")) {
     // Only a stale row can get here (the task left `waiting` without its row
     // being cancelled); resuming would clobber whatever the task is doing.
     console.warn(`[orchestrator] dropped a wait on task ${taskId}, which is ${task.state}`);
@@ -919,6 +922,20 @@ export async function resumeWait(
       ruleId: wait.ruleId,
       data: { stepId: wait.suspended.stepId, childTaskId: wait.childTaskId, attempt: wait.attempt },
     });
+  } else if (chainResult?.status === "skipped") {
+    recordAudit(deps.db, {
+      kind: "chain_step_skipped",
+      actor: actor === "human" ? "human" : "system",
+      taskId,
+      typeId: task.typeId,
+      ruleId: wait.ruleId,
+      data: {
+        stepId: wait.suspended.stepId,
+        childTaskId: wait.childTaskId,
+        attempt: wait.attempt,
+        reason: wait.stoppedReason,
+      },
+    });
   }
 
   // The run continues from the task's live context, not the suspension's
@@ -926,7 +943,7 @@ export async function resumeWait(
   // a duplicate was merged into it, its priority was pinned or un-pinned), and
   // the live context already holds everything the snapshot did. Spreading the
   // snapshot in would only bring back keys deleted during the wait.
-  const { wait: _wait, ruleLog: _ruleLog, pendingChange: _pending, ...live } = task.context;
+  const { wait: _wait, chainStop: _stop, ruleLog: _ruleLog, pendingChange: _pending, ...live } = task.context;
   const running = updateTask(deps.db, taskId, {
     state: "processing",
     context: carryPendingChange(deps, taskId, live),
@@ -995,6 +1012,103 @@ export async function wakeDueWaits(deps: AppDeps, nowMs?: number): Promise<numbe
     }
   }
   return resumed;
+}
+
+/** The parent and its stopped wait, or the error every stopped-chain action throws. */
+function stoppedChainWait(deps: AppDeps, parentId: string): { parent: Task; wait: TaskWait } {
+  const parent = getTask(deps.db, parentId);
+  const wait = parent?.state === "chain_stopped" ? getWait(deps.db, parentId) : null;
+  if (!parent || !wait?.stoppedReason || !wait.suspended.spawn) {
+    throw new Error("task has no stopped chain step");
+  }
+  return { parent, wait };
+}
+
+/**
+ * Runs a stopped chain step again: a new child for the same step (the next
+ * attempt; the one that ended badly stays as history), the wait pointed at it
+ * and no longer stopped, and the parent back in `waiting` without its
+ * `chainStop`. The child's rule starts in the background, as any step's does.
+ * Throws (changing nothing) when the step can no longer spawn, e.g. its type
+ * lost its active rule.
+ */
+export async function retryChainStep(deps: AppDeps, parentId: string): Promise<Task> {
+  // Checked and created with no await in between.
+  const { parent, wait } = stoppedChainWait(deps, parentId);
+  const rule = getRule(deps.db, wait.ruleId);
+  if (!rule) throw new Error(`the rule this chain ran in (${wait.ruleId}) no longer exists`);
+  const { chainStop, ...context } = parent.context;
+  // createChainChild rewrites the whole wait row, which clears its stop.
+  const { child, parent: parked } = createChainChild(
+    deps,
+    { ...parent, context },
+    rule,
+    wait.suspended.spawn!,
+    wait.attempt + 1,
+    wait.suspended,
+  );
+  recordAudit(deps.db, {
+    kind: "chain_step_retried",
+    actor: "human",
+    taskId: parent.id,
+    typeId: parent.typeId,
+    ruleId: rule.id,
+    data: {
+      ...(chainStop && typeof chainStop === "object" ? chainStop : {}),
+      stepId: wait.suspended.spawn!.stepId,
+      attempt: child.chainStep?.attempt ?? wait.attempt + 1,
+      childTaskId: child.id,
+      previousChildTaskId: wait.childTaskId,
+    },
+  });
+  return parked;
+}
+
+/**
+ * Skips a stopped chain step: the parent resumes as if the step had finished
+ * with `{ status: "skipped" }`, so a later `branch` on its output can take a
+ * `skipped` case. Resolves once the parent's next steps have run.
+ */
+export async function skipChainStep(deps: AppDeps, parentId: string): Promise<Task> {
+  stoppedChainWait(deps, parentId);
+  const resumed = await resumeWait(deps, parentId, "done", "human", { status: "skipped" }, { fromStopped: true });
+  if (resumed) return resumed;
+  // The checks above leave one reason a resume holds back: a draft mid-send.
+  throw new Error(
+    waitHasSendInFlight(deps, parentId)
+      ? "a draft on this task is being sent; skip the step once it has gone"
+      : "task has no stopped chain step",
+  );
+}
+
+/**
+ * Ends a stopped chain for good: the wait is deleted and the parent is
+ * `dismissed`. Steps not yet started are never created, and children already
+ * created are left as they are; nothing rolls back.
+ */
+export function abandonChain(deps: AppDeps, parentId: string): Task {
+  const { parent, wait } = stoppedChainWait(deps, parentId);
+  const { chainStop, wait: _wait, ...context } = parent.context;
+  const dismissed = deps.db.transaction(() => {
+    deleteWait(deps.db, parentId);
+    return updateTask(deps.db, parentId, { state: "dismissed", context });
+  })();
+  recordAudit(deps.db, {
+    kind: "chain_abandoned",
+    actor: "human",
+    taskId: parentId,
+    typeId: parent.typeId,
+    ruleId: wait.ruleId,
+    data: {
+      ...(chainStop && typeof chainStop === "object" ? chainStop : {}),
+      childTaskId: wait.childTaskId,
+      attempt: wait.attempt,
+    },
+  });
+  // The parent may itself be a step of another chain, which this stops.
+  onChildSettled(deps, dismissed);
+  drainInBackground(deps, dismissed);
+  return dismissed;
 }
 
 /** Deletes a task's wait, if it has one, when the task is closed some other way. */
@@ -1231,9 +1345,9 @@ export function completeTask(deps: AppDeps, taskId: string, note?: string): Task
     typeId: task.typeId,
     data: { note: note?.trim() || null },
   });
-  // Closing a waiting task by hand ends its wait for good.
+  // Closing a waiting or chain-stopped task by hand ends its wait for good.
   cancelWait(deps, task, "completed");
-  const { wait: _wait, ...openContext } = task.context;
+  const { wait: _wait, chainStop: _stop, ...openContext } = task.context;
 
   const completed = updateTask(deps.db, taskId, {
     state: "done",
