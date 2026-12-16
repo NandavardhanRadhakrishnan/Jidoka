@@ -329,35 +329,46 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     }
   });
 
+  /**
+   * Write-tool grants are approved once, when a rule becomes active — not per
+   * call at runtime — so every route that activates a rule must pass this gate:
+   * the body's `acknowledgedWriteTools` must exactly match the definition's
+   * write tools. Returns the tools, or the 400 response to send.
+   */
+  async function writeToolGate(
+    c: Context,
+    definition: RuleDefinition,
+  ): Promise<{ required: string[] } | { response: Response }> {
+    const required = computeWriteTools(definition, deps.mcp.listTools());
+    if (required.length === 0) return { required };
+    const input = await readJson<{ acknowledgedWriteTools?: string[] }>(c);
+    const acknowledged = input?.acknowledgedWriteTools ?? [];
+    const acknowledgedSet = new Set(acknowledged);
+    const requiredSet = new Set(required);
+    const missing = required.filter((tool) => !acknowledgedSet.has(tool));
+    const extra = acknowledged.filter((tool) => !requiredSet.has(tool));
+    if (!missing.length && !extra.length) return { required };
+    return {
+      response: c.json(
+        {
+          error: "acknowledgedWriteTools must exactly match this rule's write tools before it can be activated",
+          required,
+          ...(missing.length ? { missing } : {}),
+          ...(extra.length ? { extra } : {}),
+        },
+        400,
+      ),
+    };
+  }
+
   app.post("/api/rules/:id/activate", async (c) => {
     const id = c.req.param("id");
     const rule = getRule(deps.db, id);
     if (!rule) return c.json({ error: "unknown rule" }, 404);
 
-    // Write-tool grants are approved once, here, at activation — not per call
-    // at runtime — so this is the one place that must be impossible to route
-    // around, from the UI or any other caller.
-    const required = computeWriteTools(rule.definition, deps.mcp.listTools());
-    if (required.length > 0) {
-      const input = await readJson<{ acknowledgedWriteTools?: string[] }>(c);
-      const acknowledged = input?.acknowledgedWriteTools ?? [];
-      const acknowledgedSet = new Set(acknowledged);
-      const requiredSet = new Set(required);
-      const missing = required.filter((tool) => !acknowledgedSet.has(tool));
-      const extra = acknowledged.filter((tool) => !requiredSet.has(tool));
-      if (missing.length || extra.length) {
-        return c.json(
-          {
-            error:
-              "acknowledgedWriteTools must exactly match this rule's write tools before it can be activated",
-            required,
-            ...(missing.length ? { missing } : {}),
-            ...(extra.length ? { extra } : {}),
-          },
-          400,
-        );
-      }
-    }
+    const gate = await writeToolGate(c, rule.definition);
+    if ("response" in gate) return gate.response;
+    const required = gate.required;
 
     // Waiting tasks are processed after the response; the board shows them move.
     try {
@@ -603,8 +614,12 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     const input = await readJson<{ definition?: unknown }>(c);
     const checked = checkDefinition(input?.definition, null);
     if ("error" in checked) return c.json({ error: checked.error }, 400);
+    const gate = await writeToolGate(c, checked.definition);
+    if ("response" in gate) return gate.response;
     try {
-      return c.json({ task: await saveOneOffChain(deps, id, checked.definition) });
+      return c.json({
+        task: await saveOneOffChain(deps, id, checked.definition, { acknowledgedWriteTools: gate.required }),
+      });
     } catch (error) {
       return c.json({ error: messageOf(error) }, 400);
     }
@@ -628,8 +643,10 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     } else {
       return c.json({ error: "typeId, or name and description, is required" }, 400);
     }
+    const gate = await writeToolGate(c, rule.definition);
+    if ("response" in gate) return gate.response;
     try {
-      return c.json({ rule: await promoteChain(deps, id, target) });
+      return c.json({ rule: await promoteChain(deps, id, target, { acknowledgedWriteTools: gate.required }) });
     } catch (error) {
       return c.json({ error: messageOf(error) }, 400);
     }
@@ -694,13 +711,14 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     }
     const checked = checkDefinition(input.definition, null);
     if ("error" in checked) return c.json({ error: checked.error }, 400);
+    const gate = await writeToolGate(c, checked.definition);
+    if ("response" in gate) return gate.response;
     try {
-      const task = await startChain(deps, {
-        title: input.title,
-        body: input.body ?? "",
-        definition: checked.definition,
-        save: target,
-      });
+      const task = await startChain(
+        deps,
+        { title: input.title, body: input.body ?? "", definition: checked.definition, save: target },
+        { acknowledgedWriteTools: gate.required },
+      );
       return c.json({ task }, 201);
     } catch (error) {
       return c.json({ error: messageOf(error) }, 400);

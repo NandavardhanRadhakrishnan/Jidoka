@@ -1422,7 +1422,12 @@ const RUNNING_STATES = new Set<TaskState>(["processing", "waiting", "chain_stopp
  * left without a type, only when nothing else holds on to it: it has no rules,
  * no other task has it, and the task is still `needs_onboarding`.
  */
-export async function saveOneOffChain(deps: AppDeps, taskId: string, def: RuleDefinition): Promise<Task> {
+export async function saveOneOffChain(
+  deps: AppDeps,
+  taskId: string,
+  def: RuleDefinition,
+  options: { acknowledgedWriteTools?: string[] } = {},
+): Promise<Task> {
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`saveOneOffChain: unknown task ${taskId}`);
   if (task.chainRuleId) throw new Error(`saveOneOffChain: task ${taskId} already has a one-off chain`);
@@ -1456,6 +1461,7 @@ export async function saveOneOffChain(deps: AppDeps, taskId: string, def: RuleDe
     data: {
       oneOff: true,
       version: rule.version,
+      acknowledgedWriteTools: options.acknowledgedWriteTools ?? [],
       total: listSpawnSteps(def).length,
       ...(removedType ? { removedTypeId: proposedTypeId } : {}),
     },
@@ -1476,6 +1482,7 @@ export async function startChain(
     definition: RuleDefinition;
     save: { kind: "one_off" } | { kind: "type"; name: string; description: string };
   },
+  options: { acknowledgedWriteTools?: string[] } = {},
 ): Promise<Task> {
   // Checked before anything is created, so a bad chain leaves no stray parent or type.
   assertChainValid(deps, input.definition, null);
@@ -1486,11 +1493,11 @@ export async function startChain(
     title: input.title,
     body: input.body,
   });
-  if (input.save.kind === "one_off") return saveOneOffChain(deps, parent.id, input.definition);
+  if (input.save.kind === "one_off") return saveOneOffChain(deps, parent.id, input.definition, options);
 
   const type = insertTaskType(deps.db, { name: input.save.name, description: input.save.description });
   const rule = insertRule(deps.db, { typeId: type.id, definition: input.definition });
-  await activateTypeRule(deps, rule.id);
+  await activateTypeRule(deps, rule.id, { acknowledgedWriteTools: options.acknowledgedWriteTools ?? [] });
   const typed = updateTask(deps.db, parent.id, {
     typeId: type.id,
     priority: autoPriority(deps, { ...parent, typeId: type.id }),
@@ -1508,6 +1515,7 @@ export async function promoteChain(
   deps: AppDeps,
   taskId: string,
   target: { typeId: string } | { name: string; description: string },
+  options: { acknowledgedWriteTools?: string[] } = {},
 ): Promise<Rule> {
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`promoteChain: unknown task ${taskId}`);
@@ -1529,7 +1537,9 @@ export async function promoteChain(
       ? target.typeId
       : insertTaskType(deps.db, { name: target.name, description: target.description }).id;
   attachRuleToType(deps.db, rule.id, typeId);
-  const active = await activateTypeRule(deps, rule.id);
+  const active = await activateTypeRule(deps, rule.id, {
+    acknowledgedWriteTools: options.acknowledgedWriteTools ?? [],
+  });
 
   updateTask(deps.db, taskId, { typeId, priority: autoPriority(deps, { ...task, typeId }) });
   recordAudit(deps.db, {

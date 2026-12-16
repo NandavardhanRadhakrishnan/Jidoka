@@ -4,7 +4,8 @@ import { insertTask, getTask, updateTask, listChildren } from "../../src/repo/ta
 import { insertTaskType } from "../../src/repo/taskTypes";
 import { insertRule, activateRule } from "../../src/repo/rules";
 import type { RuleDefinition, RuleStep } from "../../src/domain/rule";
-import type { AiProvider } from "../../src/ai/provider";
+import type { AiProvider, ToolSpec } from "../../src/ai/provider";
+import { listAudit } from "../../src/repo/audit";
 import {
   runRuleForTask,
   settleBackgroundDrains,
@@ -21,7 +22,7 @@ function spawn(id: string, output: string, taskType: string, over: Partial<Extra
   return { id, type: "spawn", output, taskType, ...over };
 }
 
-function harness(replies: string[] = []) {
+function harness(replies: string[] = [], tools: ToolSpec[] = []) {
   const db = openDb(":memory:");
   migrate(db);
   let i = 0;
@@ -35,7 +36,7 @@ function harness(replies: string[] = []) {
     db,
     provider,
     modelProvider: "anthropic",
-    mcp: { listTools: () => [], callTool: async () => "ok" },
+    mcp: { listTools: () => tools, callTool: async () => "ok" },
     now: () => T0,
   };
   const server = createServer(deps);
@@ -340,4 +341,88 @@ test("POST /api/types/:id/rules and activate answer 400 for a chain cycle or inv
 
   const nope = await h.req(`/api/types/${a.type.id}/rules`, "POST", { definition: { steps: [spawn("s1", "x", "nope"), { id: "end", type: "assign", to: "human" }] } });
   expect(nope.status).toBe(400);
+});
+
+// ---- write-tool acknowledgement ----
+
+const writeTool: ToolSpec = { name: "files__write_file", description: "", inputSchema: {}, annotations: { readOnlyHint: false } };
+const writeStep: RuleStep = { id: "w", type: "agent", prompt: "p", tools: ["files__write_file"], maxIterations: 6, output: "o" };
+
+function gated() {
+  const h = harness([], [writeTool]);
+  const a = h.typeWithRule("Order laptop").type;
+  const def: RuleDefinition = {
+    steps: [spawn("s1", "step1", a.id), writeStep, { id: "end", type: "assign", to: "human" }],
+  };
+  const plain: RuleDefinition = { steps: [spawn("s1", "step1", a.id), { id: "end", type: "assign", to: "human" }] };
+  return { ...h, a, def, plain };
+}
+
+type Case = { name: string; path: (h: ReturnType<typeof gated>) => string; body: (h: ReturnType<typeof gated>) => any; prep?: (h: ReturnType<typeof gated>) => Promise<void> | void };
+
+const cases: Case[] = [
+  {
+    name: "chain/one-off",
+    path: (h) => `/api/tasks/${(h as any).task.id}/chain/one-off`,
+    body: (h) => ({ definition: h.def }),
+    prep: (h) => { (h as any).task = proposedTask(h); },
+  },
+  {
+    name: "POST /api/chains (one_off)",
+    path: () => "/api/chains",
+    body: (h) => ({ title: "t", body: "b", definition: h.def, save: { kind: "one_off" } }),
+  },
+  {
+    name: "POST /api/chains (type)",
+    path: () => "/api/chains",
+    body: (h) => ({ title: "t", body: "b", definition: h.def, save: { kind: "type", name: "Onb", description: "d" } }),
+  },
+  {
+    name: "chain/promote",
+    path: (h) => `/api/tasks/${(h as any).task.id}/chain/promote`,
+    body: () => ({ name: "Onb", description: "d" }),
+    prep: async (h) => {
+      // A one-off already saved without any write tool, then given one by editing its rule row.
+      const task = proposedTask(h);
+      (h as any).task = task;
+      await h.req(`/api/tasks/${task.id}/chain/one-off`, "POST", { definition: h.plain });
+      await settleBackgroundDrains();
+      const rule = getTask(h.db, task.id)!.chainRuleId!;
+      h.db.query("UPDATE rules SET definition = ? WHERE id = ?").run(JSON.stringify(h.def), rule);
+    },
+  },
+];
+
+for (const kase of cases) {
+  test(`${kase.name} enforces the write-tool acknowledgement and records it`, async () => {
+    const h = gated();
+    await kase.prep?.(h);
+    const send = (ack?: string[]) =>
+      h.req(kase.path(h), "POST", { ...kase.body(h), ...(ack ? { acknowledgedWriteTools: ack } : {}) });
+
+    const none = await send();
+    expect(none.status).toBe(400);
+    expect(none.json).toMatchObject({ required: ["files__write_file"], missing: ["files__write_file"] });
+
+    const extra = await send(["files__write_file", "other__tool"]);
+    expect(extra.status).toBe(400);
+    expect(extra.json.extra).toEqual(["other__tool"]);
+    expect(extra.json.missing).toBeUndefined();
+
+    const ok = await send(["files__write_file"]);
+    expect(ok.status).toBeLessThan(300);
+    await settleBackgroundDrains();
+    const audits = listAudit(h.db).filter((e) => e.kind === "rule_activated" || e.kind === "chain_started");
+    expect(audits.some((e) => JSON.stringify(e.data.acknowledgedWriteTools) === '["files__write_file"]')).toBe(true);
+  });
+}
+
+test("a spawn/assign-only definition needs no acknowledgement even when write tools exist", async () => {
+  const h = gated();
+  const task = proposedTask(h);
+  const ok = await h.req(`/api/tasks/${task.id}/chain/one-off`, "POST", { definition: h.plain });
+  expect(ok.status).toBe(200);
+  const start = await h.req("/api/chains", "POST", { title: "t", body: "b", definition: h.plain, save: { kind: "one_off" } });
+  expect(start.status).toBe(201);
+  await settleBackgroundDrains();
 });
