@@ -3,11 +3,12 @@ import { openDb, migrate } from "../src/db";
 import { insertTask, getTask, updateTask, listChildren } from "../src/repo/tasks";
 import { insertTaskType } from "../src/repo/taskTypes";
 import { insertRule, activateRule } from "../src/repo/rules";
-import { deleteWait, getWait } from "../src/repo/taskWaits";
+import { claimWait, deleteWait, getWait, restartWait } from "../src/repo/taskWaits";
 import { listAudit } from "../src/repo/audit";
 import type { RuleDefinition, RuleStep } from "../src/domain/rule";
 import type { Task } from "../src/domain/task";
 import type { AiProvider } from "../src/ai/provider";
+import type { AgentRunner } from "../src/agent/runner";
 import {
   runRuleForTask,
   getDependents,
@@ -16,6 +17,11 @@ import {
   completeTask,
   retriageTask,
   retriageOpenTasksForType,
+  mergeTasks,
+  resumeWait,
+  wakeDueWaits,
+  buildChainResult,
+  ChainNoteRequired,
   type AppDeps,
 } from "../src/orchestrator";
 import { updateTaskType } from "../src/repo/taskTypes";
@@ -32,12 +38,16 @@ const T0 = Date.parse("2026-12-01T00:00:00.000Z");
 
 const sample = { sourceId: "manual", externalId: "p1", title: "Onboard Dana", body: "Dana starts Monday" };
 
-/** A stub provider (replies in order) and an MCP stub that records nothing. */
-function harness(db: Db, replies: string[] = []) {
+/** A stub provider (replies in order, prompts recorded) and an MCP stub whose
+ *  "boom" server always throws. */
+function harness(db: Db, replies: string[] = [], runAgent?: AgentRunner) {
   let i = 0;
+  const prompts: string[] = [];
   const provider: AiProvider = {
     id: "stub",
-    async complete() {
+    async complete(req) {
+      const first = req.messages[0];
+      if (first?.role === "user") prompts.push(first.content);
       return { text: replies[i++] ?? "", toolCalls: [] };
     },
   };
@@ -46,10 +56,17 @@ function harness(db: Db, replies: string[] = []) {
     db,
     provider,
     modelProvider: "anthropic",
-    mcp: { listTools: () => [], callTool: async (_s, tool) => `${tool} ok` },
+    mcp: {
+      listTools: () => [],
+      callTool: async (server, tool) => {
+        if (server === "boom") throw new Error("mailbox unreachable");
+        return `${tool} ok`;
+      },
+    },
     now: () => T0,
+    ...(runAgent ? { runAgent } : {}),
   };
-  return { app, providerCalls };
+  return { app, providerCalls, prompts };
 }
 
 const toHuman: RuleDefinition = { steps: [{ id: "h", type: "assign", to: "human" }] };
@@ -401,4 +418,364 @@ test("re-triage never touches a chain child's fixed type", async () => {
   expect(direct.typeId).toBe(a.type.id);
   expect(providerCalls()).toBe(1);
   expect(audits(db, child.id, "triaged")).toHaveLength(0);
+});
+
+// ---- Task 5: a child finishing resumes or stops its parent ----
+
+/** Lets un-tracked background work (an AI-assigned child's completion) land. */
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !check(); i++) await new Promise((r) => setImmediate(r));
+  await settleBackgroundDrains();
+}
+
+function onlyChild(db: Db, parentId: string, at = 0): Task {
+  return getTask(db, listChildren(db, parentId)[at]!.id)!;
+}
+
+test("a three-step chain runs end to end, each step seeing what the earlier ones produced", async () => {
+  const db = freshDb();
+  const { app, prompts } = harness(db, ["account plan"]);
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account", {
+    steps: [
+      { id: "plan", type: "ai", output: "plan", prompt: "Laptop: {{context.chain.step1.note}}" },
+      { id: "h", type: "assign", to: "human" },
+    ],
+  });
+  const c = typeWithRule(db, "Book intro");
+  const parentType = typeWithRule(db, "New hire", {
+    steps: [
+      spawn("s1", "step1", a.type.id),
+      spawn("s2", "step2", b.type.id, { pass: ["step1"] }),
+      spawn("s3", "step3", c.type.id),
+      { id: "end", type: "assign", to: "human" },
+    ],
+  });
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const first = onlyChild(db, parent.id);
+  expect(first.chainStep?.needsResult).toBe(true);
+
+  completeTask(app, first.id, "x");
+  await settleBackgroundDrains();
+
+  expect(listChildren(db, parent.id)).toHaveLength(2);
+  const second = onlyChild(db, parent.id, 1);
+  expect(second.typeId).toBe(b.type.id);
+  expect(second.context.chain).toEqual({ step1: { status: "done", note: "x", outputs: {}, drafts: [] } });
+  expect(prompts).toEqual(["Laptop: x"]);
+  expect(second.state).toBe("assigned_human");
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  expect(getWait(db, parent.id)?.childTaskId).toBe(second.id);
+  expect(audits(db, parent.id, "chain_step_done")).toHaveLength(1);
+
+  completeTask(app, second.id);
+  await settleBackgroundDrains();
+  const third = onlyChild(db, parent.id, 2);
+  expect(third.typeId).toBe(c.type.id);
+  expect(third.context.chain).toMatchObject({
+    step1: { note: "x" },
+    step2: { status: "done", outputs: { plan: "account plan" } },
+  });
+
+  completeTask(app, third.id);
+  await settleBackgroundDrains();
+
+  const finished = getTask(db, parent.id)!;
+  expect(finished.state).toBe("assigned_human");
+  expect(finished.assignee).toBe("human");
+  expect(finished.context.wait).toBeUndefined();
+  expect(finished.context.chain).toMatchObject({
+    step1: { status: "done", note: "x" },
+    step2: { status: "done" },
+    step3: { status: "done" },
+  });
+  expect(getWait(db, parent.id)).toBeNull();
+  expect(audits(db, parent.id, "chain_step_done")).toHaveLength(3);
+  expect(listChildren(db, parent.id)).toHaveLength(3);
+});
+
+test("an AI-assigned child that finishes done resumes the parent without a note", async () => {
+  const db = freshDb();
+  const runAgent: AgentRunner = { id: "stub-agent", async run() { return { text: "", toolCalls: [] }; } };
+  const { app } = harness(db, ["dana@acme.test"], runAgent);
+  const research = typeWithRule(db, "Find email", {
+    steps: [
+      { id: "look", type: "ai", output: "email", prompt: "find it" },
+      { id: "x", type: "assign", to: "ai" },
+    ],
+  });
+  const parentType = typeWithRule(db, "New hire", {
+    steps: [
+      spawn("s1", "step1", research.type.id),
+      { id: "end", type: "assign", to: "human", note: "Email: {{context.chain.step1.outputs.email}}" },
+    ],
+  });
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+
+  await runRuleForTask(app, parent);
+  await until(() => getTask(db, parent.id)?.state === "assigned_human");
+
+  const child = onlyChild(db, parent.id);
+  expect(child.state).toBe("done");
+  const finished = getTask(db, parent.id)!;
+  expect(finished.state).toBe("assigned_human");
+  expect(finished.context.chain).toEqual({
+    step1: { status: "done", outputs: { email: "dana@acme.test" }, drafts: [] },
+  });
+});
+
+test("a human child whose result a later step needs cannot be completed without a note", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const parentType = typeWithRule(db, "New hire", {
+    steps: [
+      spawn("s1", "step1", a.type.id),
+      spawn("s2", "step2", b.type.id, { brief: "Laptop: {{context.chain.step1.note}}" }),
+      { id: "end", type: "assign", to: "human" },
+    ],
+  });
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+
+  expect(() => completeTask(app, child.id)).toThrow(ChainNoteRequired);
+  expect(() => completeTask(app, child.id, "   ")).toThrow("Step 1 will use this: write what you found");
+  await settleBackgroundDrains();
+  expect(getTask(db, child.id)?.state).toBe("assigned_human");
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  expect(audits(db, child.id, "completed")).toHaveLength(0);
+
+  completeTask(app, child.id, "MacBook, arrives Friday");
+  await settleBackgroundDrains();
+  expect(onlyChild(db, parent.id, 1).body).toBe("Laptop: MacBook, arrives Friday");
+});
+
+test("a child whose result nothing needs completes with no note and the chain goes on", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+  expect(child.chainStep?.needsResult).toBe(false);
+
+  expect(completeTask(app, child.id).state).toBe("done");
+  await settleBackgroundDrains();
+
+  const finished = getTask(db, parent.id)!;
+  expect(finished.state).toBe("assigned_human");
+  expect(finished.context.chain).toEqual({ step1: { status: "done", outputs: {}, drafts: [] } });
+});
+
+test("a child whose rule fails stops the chain: parent chain_stopped with the reason, wait row kept and stopped", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const broken = typeWithRule(db, "Send welcome", {
+    steps: [
+      { id: "send", type: "mcp_tool", server: "boom", tool: "send", input: {}, output: "sent" },
+      { id: "h", type: "assign", to: "human" },
+    ],
+  });
+  const parentType = typeWithRule(db, "New hire", chainOf(broken.type.id, { title: "Welcome Dana" }));
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+
+  const child = onlyChild(db, parent.id);
+  expect(child.state).toBe("failed");
+  const stopped = getTask(db, parent.id)!;
+  expect(stopped.state).toBe("chain_stopped");
+  expect(stopped.context.chainStop).toEqual({
+    stepId: "s1",
+    index: 1,
+    total: 1,
+    title: "Welcome Dana",
+    reason: expect.stringContaining("mailbox unreachable"),
+  });
+  const wait = getWait(db, parent.id)!;
+  expect(wait.childTaskId).toBe(child.id);
+  expect(wait.stoppedReason).toContain("mailbox unreachable");
+  expect(audits(db, parent.id, "chain_step_stopped")).toHaveLength(1);
+
+  // Nothing but Task 6's retry/skip claims a stopped wait.
+  expect(await resumeWait(app, parent.id, "done", "system", { status: "done" })).toBeNull();
+  expect(await wakeDueWaits(app)).toBe(0);
+  expect(getWait(db, parent.id)?.stoppedReason).toContain("mailbox unreachable");
+  expect(getTask(db, parent.id)?.state).toBe("chain_stopped");
+  expect(audits(db, parent.id, "chain_step_stopped")).toHaveLength(1);
+});
+
+test("merging a child into a task that is not done stops the chain", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+  const other = updateTask(db, insertTask(db, { ...sample, externalId: "other" }).id, {
+    state: "assigned_human",
+    assignee: "human",
+  });
+
+  mergeTasks(app, child.id, other.id);
+  await settleBackgroundDrains();
+
+  expect(getTask(db, child.id)).toBeNull();
+  const stopped = getTask(db, parent.id)!;
+  expect(stopped.state).toBe("chain_stopped");
+  expect(stopped.context.chainStop).toMatchObject({ stepId: "s1", reason: "merged into a task that is not done" });
+  expect(getWait(db, parent.id)?.stoppedReason).toBe("merged into a task that is not done");
+});
+
+test("merging a child into a done task resumes the chain with that task's note", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+  const other = updateTask(db, insertTask(db, { ...sample, externalId: "other" }).id, {
+    state: "done",
+    assignee: "human",
+    context: { completionNote: "laptop already ordered" },
+  });
+
+  mergeTasks(app, child.id, other.id);
+  await settleBackgroundDrains();
+
+  const finished = getTask(db, parent.id)!;
+  expect(finished.state).toBe("assigned_human");
+  expect(finished.context.chain).toEqual({
+    step1: { status: "done", note: "laptop already ordered", outputs: {}, drafts: [] },
+  });
+  expect(getWait(db, parent.id)).toBeNull();
+});
+
+test("a stale child (no longer the wait's child) finishing changes nothing", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const stale = onlyChild(db, parent.id);
+  const current = insertTask(db, { ...sample, externalId: "current", parentId: parent.id });
+  restartWait(db, parent.id, current.id, 2);
+
+  completeTask(app, stale.id);
+  await settleBackgroundDrains();
+
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  const wait = getWait(db, parent.id)!;
+  expect(wait.childTaskId).toBe(current.id);
+  expect(wait.stoppedReason).toBeNull();
+  expect(audits(db, parent.id, "chain_step_done")).toHaveLength(0);
+  expect(audits(db, parent.id, "wait_resumed")).toHaveLength(0);
+
+  // A resume for a child that is not the wait's current one is refused too.
+  expect(await resumeWait(app, parent.id, "done", "system", { status: "done" }, { childTaskId: stale.id })).toBeNull();
+  expect(getWait(db, parent.id)?.childTaskId).toBe(current.id);
+});
+
+test("a chain wait is never claimed by a resume that carries no child result", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+
+  expect(await resumeWait(app, parent.id, "done", "human")).toBeNull();
+  expect(await resumeWait(app, parent.id, "timed_out", "timer")).toBeNull();
+  expect(getWait(db, parent.id)?.childTaskId).toBe(onlyChild(db, parent.id).id);
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+});
+
+test("completing a child while the wait is already being resumed resumes the parent once only", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const parentType = typeWithRule(db, "New hire", {
+    steps: [spawn("s1", "step1", a.type.id), spawn("s2", "step2", b.type.id), { id: "end", type: "assign", to: "human" }],
+  });
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+
+  // Another resumer (the ticker) gets there first and is mid-run.
+  updateTask(db, child.id, { state: "done" });
+  const racing = wakeDueWaits(app);
+  completeTask(app, child.id);
+  const again = await resumeWait(app, parent.id, "done", "system", { status: "done" }, { childTaskId: child.id });
+  expect(await racing).toBe(1);
+  await settleBackgroundDrains();
+
+  expect(again).toBeNull();
+  expect(listChildren(db, parent.id)).toHaveLength(2);
+  expect(audits(db, parent.id, "chain_step_done")).toHaveLength(1);
+  expect(audits(db, parent.id, "wait_resumed")).toHaveLength(1);
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  expect(getWait(db, parent.id)?.childTaskId).toBe(onlyChild(db, parent.id, 1).id);
+});
+
+test("a child finishing after its parent's wait was claimed elsewhere changes nothing", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const { parent } = setup(db);
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  const child = onlyChild(db, parent.id);
+
+  claimWait(db, parent.id);
+  completeTask(app, child.id);
+  await settleBackgroundDrains();
+
+  expect(getTask(db, parent.id)?.state).toBe("waiting");
+  expect(audits(db, parent.id, "wait_resumed")).toHaveLength(0);
+});
+
+test("buildChainResult keeps step outputs, the note and draft links, and nothing internal", () => {
+  const db = freshDb();
+  const child = updateTask(db, insertTask(db, sample).id, {
+    state: "done",
+    context: {
+      ruleLog: [
+        { stepId: "a", type: "ai", output: "summary" },
+        { stepId: "g", type: "agent", output: "found" },
+        { stepId: "m", type: "mcp_tool", output: "fetched" },
+        { stepId: "w", type: "wait", output: "answer" },
+        { stepId: "b", type: "branch", output: "summary-case" },
+        { stepId: "s", type: "spawn", output: "sub" },
+        { stepId: "h", type: "assign" },
+      ],
+      summary: "short",
+      found: "it",
+      fetched: "{}",
+      answer: "replied",
+      "summary-case": "nope",
+      sub: "done",
+      wait: { who: "x" },
+      urgency: { level: "high" },
+      priorityOverride: true,
+      completionNote: "  all set  ",
+      handoff: [
+        { kind: "draft", label: "Reply to Dana", content: "Hi" },
+        { kind: "url", label: "Thread", url: "https://x" },
+      ],
+    },
+  });
+
+  expect(buildChainResult(child)).toEqual({
+    status: "done",
+    note: "all set",
+    outputs: { summary: "short", found: "it", fetched: "{}", answer: "replied" },
+    drafts: [{ taskId: child.id, label: "Reply to Dana" }],
+  });
 });

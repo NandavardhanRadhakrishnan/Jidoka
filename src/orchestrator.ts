@@ -8,7 +8,7 @@ import { resolvePriority, type Priority } from "./domain/priority";
 import { getTask, listTasks, updateTask, deleteTask, insertTask, listChildren } from "./repo/tasks";
 import { getItemRow, repointTask, rowForTaskKey } from "./repo/sourceItems";
 import { moveParticipants } from "./repo/participants";
-import { recordAudit } from "./repo/audit";
+import { listAudit, recordAudit } from "./repo/audit";
 import { getResolvedIdentity } from "./repo/extensions";
 import {
   getTaskType,
@@ -30,6 +30,7 @@ import {
   runRule,
   resumeRule,
   rerunStep as rerunRuleStep,
+  type ChainResult,
   type ResolvedAgentTask,
   type ResolvedHandoffTarget,
   type RunResult,
@@ -39,7 +40,17 @@ import {
 } from "./rule/executor";
 import { listSpawnSteps, needsResult } from "./rule/chain";
 import type { WaitOutcome } from "./domain/rule";
-import { claimWait, deleteWait, getWait, insertWait, listDueWaits } from "./repo/taskWaits";
+import {
+  claimWait,
+  deleteWait,
+  findWaitByChild,
+  getWait,
+  insertWait,
+  listDueWaits,
+  listWaitsWithChildren,
+  markWaitStopped,
+  type TaskWait,
+} from "./repo/taskWaits";
 import { findDependentSteps } from "./rule/dependents";
 import { createInProcessRunner, type AgentRunner } from "./agent/runner";
 import { buildRule } from "./rule/builder";
@@ -204,6 +215,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
   if (outcome.kind === "not_relevant") {
     const dismissed = updateTask(deps.db, task.id, { state: "dismissed", typeCandidates: null, deadline, context });
     auditTriage(deps, dismissed, result);
+    onChildSettled(deps, dismissed);
     // A reply that came in during triage may be what makes it relevant.
     return drainQuietly(deps, dismissed);
   }
@@ -523,10 +535,12 @@ async function settleRun(
     });
     // The pending change stays set: `failed` isn't a state the change flow
     // runs from, so `drainPendingChange` picks it up once the task moves on.
-    return updateTask(deps.db, task.id, {
+    const failed = updateTask(deps.db, task.id, {
       state: "failed",
       context: { ...carryPendingChange(deps, task.id, running.context), error: message },
     });
+    onChildSettled(deps, failed);
+    return failed;
   }
 }
 
@@ -679,6 +693,146 @@ async function startChainChild(deps: AppDeps, child: Task): Promise<void> {
   }
 }
 
+/** Step types whose output key is a result worth handing to a later chain step. */
+const RESULT_STEP_TYPES = new Set<StepLogEntry["type"]>(["ai", "agent", "mcp_tool", "wait"]);
+
+/**
+ * What a finished task hands to the next chain step: its completion note, the
+ * values its own rule steps wrote (taken from its rule log, so internal keys
+ * such as `wait`, `urgency` or `priorityOverride` never appear), and links to
+ * its drafts. A snapshot: later edits to the task do not change it.
+ */
+export function buildChainResult(child: Task): ChainResult {
+  const outputs: Record<string, unknown> = {};
+  for (const entry of ruleLogFromContext(child.context)) {
+    if (!entry.output || !RESULT_STEP_TYPES.has(entry.type)) continue;
+    if (Object.hasOwn(child.context, entry.output)) outputs[entry.output] = child.context[entry.output];
+  }
+  const handoff = Array.isArray(child.context.handoff) ? (child.context.handoff as ResolvedHandoffTarget[]) : [];
+  const drafts = handoff
+    .filter((target) => target?.kind === "draft")
+    .map((target) => ({ taskId: child.id, label: target.label }));
+  const note = typeof child.context.completionNote === "string" ? child.context.completionNote.trim() : "";
+  return { status: "done", ...(note ? { note } : {}), outputs, drafts };
+}
+
+/** Thrown when a human closes a chain child, whose result a later step uses, without a note. */
+export class ChainNoteRequired extends Error {
+  constructor(readonly stepIndex: number) {
+    super(`Step ${stepIndex} will use this: write what you found`);
+    this.name = "ChainNoteRequired";
+  }
+}
+
+/** How a chain step ended, as far as its parent is concerned; null while it has not. */
+type StepEnd = { kind: "done"; result: ChainResult } | { kind: "stopped"; reason: string } | null;
+
+function stepEnd(child: Task | null, mergedInto?: Task | null): StepEnd {
+  if (mergedInto) {
+    return mergedInto.state === "done"
+      ? { kind: "done", result: buildChainResult(mergedInto) }
+      : { kind: "stopped", reason: "merged into a task that is not done" };
+  }
+  if (!child) return { kind: "stopped", reason: "the step's task no longer exists" };
+  if (child.state === "done") return { kind: "done", result: buildChainResult(child) };
+  if (child.state === "failed") {
+    const error = child.context.error;
+    return { kind: "stopped", reason: typeof error === "string" && error.trim() ? error : "failed" };
+  }
+  if (child.state === "dismissed") return { kind: "stopped", reason: "dismissed" };
+  return null;
+}
+
+/**
+ * Applies a chain step's end to its parent. A `done` step resumes the parent
+ * with the step's result (the returned promise; the claim inside `resumeWait`
+ * happens before this returns, and is the only gate); a step that ended badly
+ * stops the chain. Returns null when it stopped the chain or did nothing.
+ */
+function settleChainWait(
+  deps: AppDeps,
+  wait: TaskWait,
+  child: Task | null,
+  mergedInto?: Task | null,
+): Promise<Task | null> | null {
+  if (!wait.childTaskId) return null;
+  const end = stepEnd(child, mergedInto);
+  if (!end) return null;
+  if (end.kind === "done") {
+    return resumeWait(deps, wait.taskId, "done", "system", end.result, { childTaskId: wait.childTaskId });
+  }
+  stopChain(deps, wait, child, end.reason);
+  return null;
+}
+
+/**
+ * Stops a chain at its current step: the wait row stays, marked stopped, and
+ * the parent moves to `chain_stopped` with `context.chainStop` saying which
+ * step and why. Checked and written in one transaction against the live row,
+ * so a stale child or a second caller changes nothing.
+ */
+function stopChain(deps: AppDeps, wait: TaskWait, child: Task | null, reason: string): void {
+  const stopped = deps.db.transaction(() => {
+    const live = getWait(deps.db, wait.taskId);
+    if (!live || live.stoppedReason || live.childTaskId !== wait.childTaskId) return null;
+    const parent = getTask(deps.db, wait.taskId);
+    if (!parent || parent.state !== "waiting") return null;
+    const shown = (parent.context.wait as { chain?: { index?: number; total?: number } } | undefined)?.chain;
+    const chainStop = {
+      stepId: child?.chainStep?.stepId ?? live.suspended.stepId,
+      index: child?.chainStep?.index ?? shown?.index ?? 1,
+      total: child?.chainStep?.total ?? shown?.total ?? 1,
+      title: child?.title ?? live.who,
+      reason,
+    };
+    markWaitStopped(deps.db, parent.id, reason);
+    const { wait: _wait, ...context } = parent.context;
+    const updated = updateTask(deps.db, parent.id, { state: "chain_stopped", context: { ...context, chainStop } });
+    return { parent: updated, chainStop, attempt: live.attempt };
+  })();
+  if (!stopped) return;
+  recordAudit(deps.db, {
+    kind: "chain_step_stopped",
+    actor: "system",
+    taskId: stopped.parent.id,
+    typeId: stopped.parent.typeId,
+    ruleId: wait.ruleId,
+    data: { ...stopped.chainStop, childTaskId: wait.childTaskId, attempt: stopped.attempt },
+  });
+}
+
+/**
+ * Called wherever a task becomes `done`, `failed` or `dismissed`, or is merged
+ * away (`mergedInto` is then the surviving task). A no-op unless the task is
+ * the current child of a chain wait that is not stopped. A resume runs in the
+ * background so the caller (often an HTTP route) is not held up by the
+ * parent's next steps.
+ */
+function onChildSettled(deps: AppDeps, child: Task, mergedInto?: Task): void {
+  if (!child.parentId) return;
+  try {
+    const wait = findWaitByChild(deps.db, child.id);
+    if (!wait || wait.stoppedReason || wait.taskId !== child.parentId) return;
+    const resuming = settleChainWait(deps, wait, child, mergedInto);
+    if (resuming) {
+      runInBackground(
+        resuming.catch((error) => {
+          console.error(`[orchestrator] resuming chain parent ${wait.taskId} failed:`, error);
+        }),
+      );
+    }
+  } catch (error) {
+    // The child's own change is saved; the wait ticker settles the parent later.
+    console.error(`[orchestrator] settling chain step for task ${child.id} failed:`, error);
+  }
+}
+
+/** Where a task that no longer exists was merged to, from the audit trail. */
+function mergeTargetOf(deps: AppDeps, taskId: string): Task | null {
+  const merged = listAudit(deps.db, { taskId }).find((e) => e.kind === "merged" && typeof e.data.intoTaskId === "string");
+  return merged ? getTask(deps.db, merged.data.intoTaskId as string) : null;
+}
+
 /**
  * True while one of the task's drafts is mid-send (`send.status === "sending"`).
  * A resume waits for it: the resumed run writes the task's handoff back when it
@@ -703,15 +857,28 @@ export function waitHasSendInFlight(deps: AppDeps, taskId: string): boolean {
  * touches nothing. The rule is the version the run suspended in, loaded by id.
  * While a draft is being sent it also returns null and leaves the wait row in
  * place, so the timer tries again on a later tick (see `waitHasSendInFlight`).
+ *
+ * A chain wait (one parked on a child task) ends only with that child's
+ * result: without `chainResult`, or with `options.childTaskId` naming a child
+ * that is no longer the wait's, it returns null and leaves the row alone. A
+ * stopped chain wait is never claimed here.
  */
 export async function resumeWait(
   deps: AppDeps,
   taskId: string,
   outcome: WaitOutcome,
-  actor: "timer" | "source" | "human",
+  actor: "timer" | "source" | "human" | "system",
+  chainResult?: ChainResult,
+  options: { childTaskId?: string } = {},
 ): Promise<Task | null> {
-  // Checked and claimed with no await in between, so a send cannot start in the gap.
+  // Checked and claimed with no await in between, so a send, a stop or a new
+  // child attempt cannot slip into the gap.
   if (waitHasSendInFlight(deps, taskId)) return null;
+  const pending = getWait(deps.db, taskId);
+  if (!pending || pending.stoppedReason) return null;
+  const isChain = Boolean(pending.suspended.spawn || pending.childTaskId);
+  if (isChain !== Boolean(chainResult)) return null;
+  if (options.childTaskId !== undefined && pending.childTaskId !== options.childTaskId) return null;
   const wait = claimWait(deps.db, taskId);
   if (!wait) return null;
   const task = getTask(deps.db, taskId);
@@ -731,6 +898,16 @@ export async function resumeWait(
     ruleId: wait.ruleId,
     data: { outcome, actor },
   });
+  if (chainResult?.status === "done") {
+    recordAudit(deps.db, {
+      kind: "chain_step_done",
+      actor: "system",
+      taskId,
+      typeId: task.typeId,
+      ruleId: wait.ruleId,
+      data: { stepId: wait.suspended.stepId, childTaskId: wait.childTaskId, attempt: wait.attempt },
+    });
+  }
 
   // The run continues from the task's live context, not the suspension's
   // snapshot: the task kept living while it waited (a human edited its drafts,
@@ -754,10 +931,12 @@ export async function resumeWait(
       ruleId: wait.ruleId,
       data: { error: message },
     });
-    return updateTask(deps.db, taskId, {
+    const failed = updateTask(deps.db, taskId, {
       state: "failed",
       context: { ...carryPendingChange(deps, taskId, running.context), error: message },
     });
+    onChildSettled(deps, failed);
+    return failed;
   }
 
   // Drafts the rule handed off before the wait may have been edited since; the
@@ -769,14 +948,17 @@ export async function resumeWait(
     ...(wait.suspended.handoff && liveHandoff ? { handoff: liveHandoff } : {}),
   };
   return settleRun(deps, task, running, rule, () =>
-    resumeRule(executorDepsForRule(deps, rule), rule.definition, running, suspension, outcome),
+    resumeRule(executorDepsForRule(deps, rule), rule.definition, running, suspension, outcome, chainResult),
   );
 }
 
 /**
- * Resumes every wait whose timer has run out, as `timed_out`. Returns how many
- * this call resumed; a wait another caller claimed first is not counted, and
- * one that fails to resume is logged without stopping the rest.
+ * Resumes every wait whose timer has run out, as `timed_out`, then settles
+ * every chain wait (not stopped) whose child already ended or no longer exists
+ * — the backstop for a child that finished while no hook ran. Returns how many
+ * parents this call resumed; a wait another caller claimed first is not
+ * counted, a chain it stopped is not either, and one that fails is logged
+ * without stopping the rest.
  */
 export async function wakeDueWaits(deps: AppDeps, nowMs?: number): Promise<number> {
   const now = nowMs ?? (deps.now ?? Date.now)();
@@ -786,6 +968,18 @@ export async function wakeDueWaits(deps: AppDeps, nowMs?: number): Promise<numbe
       if (await resumeWait(deps, wait.taskId, "timed_out", "timer")) resumed += 1;
     } catch (error) {
       console.error(`[orchestrator] waking the wait on task ${wait.taskId} failed:`, error);
+    }
+  }
+  for (const wait of listWaitsWithChildren(deps.db)) {
+    if (wait.stoppedReason || !wait.childTaskId) continue;
+    try {
+      const child = getTask(deps.db, wait.childTaskId);
+      if (child && !CHAIN_CHILD_FINAL.has(child.state)) continue;
+      const mergedInto = child ? undefined : mergeTargetOf(deps, wait.childTaskId);
+      const resuming = settleChainWait(deps, wait, child, mergedInto);
+      if (resuming && (await resuming)) resumed += 1;
+    } catch (error) {
+      console.error(`[orchestrator] settling the chain wait on task ${wait.taskId} failed:`, error);
     }
   }
   return resumed;
@@ -847,7 +1041,7 @@ async function completeAiAssignedTask(
       typeId: current.typeId,
       data: { note: result.text.trim() || null },
     });
-    updateTask(deps.db, task.id, {
+    const done = updateTask(deps.db, task.id, {
       state: "done",
       context: {
         ...current.context,
@@ -855,14 +1049,16 @@ async function completeAiAssignedTask(
         ...(result.text.trim() ? { completionNote: result.text.trim() } : {}),
       },
     });
+    onChildSettled(deps, done);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const current = getTask(deps.db, task.id);
     if (!current || current.state !== "assigned_ai" || !samePass(current, task)) return;
-    updateTask(deps.db, task.id, {
+    const failed = updateTask(deps.db, task.id, {
       state: "failed",
       context: { ...current.context, error: message },
     });
+    onChildSettled(deps, failed);
   }
 }
 
@@ -1003,10 +1199,17 @@ export async function activateTypeRule(
   return active;
 }
 
-/** A human marks the task finished; the note is kept with the task's context. */
+/**
+ * A human marks the task finished; the note is kept with the task's context.
+ * A human-assigned chain child whose result a later step uses needs a note
+ * (`ChainNoteRequired`); a chain child finishing resumes its parent.
+ */
 export function completeTask(deps: AppDeps, taskId: string, note?: string): Task {
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`completeTask: unknown task ${taskId}`);
+  if (task.chainStep?.needsResult && task.assignee === "human" && !note?.trim()) {
+    throw new ChainNoteRequired(task.chainStep.index);
+  }
   recordAudit(deps.db, {
     kind: "completed",
     actor: "human",
@@ -1026,6 +1229,7 @@ export function completeTask(deps: AppDeps, taskId: string, note?: string): Task
       ...(note?.trim() ? { completionNote: note.trim() } : {}),
     },
   });
+  onChildSettled(deps, completed);
   // A change left on the task while it couldn't be followed up (e.g. it was
   // `failed`) runs now; this stays synchronous for the HTTP route.
   drainInBackground(deps, completed);
@@ -1324,6 +1528,8 @@ export function mergeTasks(deps: AppDeps, duplicateTaskId: string, intoTaskId: s
   repointTask(deps.db, duplicate.id, target.id);
   // A wait on the duplicate goes with it; the surviving task keeps its own.
   cancelWait(deps, duplicate, "merged");
+  // A chain child merged away ends its step: done only if the survivor is.
+  onChildSettled(deps, duplicate, updated);
   deleteTask(deps.db, duplicate.id);
   if (carried.length) drainInBackground(deps, updated);
   return updated;
