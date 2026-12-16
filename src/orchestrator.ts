@@ -5,7 +5,7 @@ import { modelCatalog } from "./ai/models";
 import type { Assignee, Task, TaskState } from "./domain/task";
 import type { Rule } from "./domain/rule";
 import { resolvePriority, type Priority } from "./domain/priority";
-import { getTask, listTasks, updateTask, deleteTask } from "./repo/tasks";
+import { getTask, listTasks, updateTask, deleteTask, findTaskBySource, insertTask, listChildren } from "./repo/tasks";
 import { getItemRow, repointTask, rowForTaskKey } from "./repo/sourceItems";
 import { moveParticipants } from "./repo/participants";
 import { recordAudit } from "./repo/audit";
@@ -34,8 +34,10 @@ import {
   type ResolvedHandoffTarget,
   type RunResult,
   type StepLogEntry,
+  type SuspendedRun,
   type ToolCaller,
 } from "./rule/executor";
+import { listSpawnSteps, needsResult } from "./rule/chain";
 import type { WaitOutcome } from "./domain/rule";
 import { claimWait, deleteWait, getWait, insertWait, listDueWaits } from "./repo/taskWaits";
 import { findDependentSteps } from "./rule/dependents";
@@ -66,7 +68,8 @@ function executorDepsForRule(deps: AppDeps, active: Rule) {
       const found = listRules(deps.db, typeId).find((p) => p.version === version);
       return found ? { id: found.id, definition: found.definition } : null;
     },
-    self: { typeId: active.typeId ?? "", version: active.version, ruleId: active.id },
+    // A one-off rule has no type; its owner task stands in for loop detection.
+    self: { typeId: active.typeId ?? `task:${active.ownerTaskId}`, version: active.version, ruleId: active.id },
     getHints: (ruleId: string, stepId: string) =>
       listHintsForStep(deps.db, ruleId, stepId).map((h) => h.text),
   };
@@ -118,9 +121,15 @@ function addPendingEntries(deps: AppDeps, taskId: string, entries: PendingEntry[
  *  mergeTasks) run here, so tests and shutdown can wait for them. */
 const backgroundDrains = new Set<Promise<unknown>>();
 
-function drainInBackground(deps: AppDeps, task: Task): void {
-  const run: Promise<unknown> = drainQuietly(deps, task).finally(() => backgroundDrains.delete(run));
+/** Tracks background work in the same set as the drains, so
+ *  `settleBackgroundDrains` waits for it too. The promise must not reject. */
+function runInBackground(promise: Promise<unknown>): void {
+  const run: Promise<unknown> = promise.finally(() => backgroundDrains.delete(run));
   backgroundDrains.add(run);
+}
+
+function drainInBackground(deps: AppDeps, task: Task): void {
+  runInBackground(drainQuietly(deps, task));
 }
 
 /** Resolves once every background drain (including any started meanwhile)
@@ -340,9 +349,16 @@ export async function retriageOpenTasksForType(deps: AppDeps, typeId: string): P
   }
 }
 
+/** The rule a task runs: its own one-off chain rule when it has one, else its
+ *  type's active rule. Null when neither exists. */
+export function ruleForTask(deps: AppDeps, task: Task): Rule | null {
+  if (task.chainRuleId) return getRule(deps.db, task.chainRuleId);
+  return task.typeId ? getActiveRule(deps.db, task.typeId) : null;
+}
+
 async function processTask(deps: AppDeps, task: Task): Promise<Task> {
-  if (!task.typeId) throw new Error(`processTask: task ${task.id} has no type`);
-  const rule = getActiveRule(deps.db, task.typeId);
+  if (!task.typeId && !task.chainRuleId) throw new Error(`processTask: task ${task.id} has no type`);
+  const rule = ruleForTask(deps, task);
   if (!rule) return updateTask(deps.db, task.id, { state: "needs_onboarding" });
   return runRuleForTask(deps, task, rule);
 }
@@ -352,8 +368,8 @@ export async function runRuleForTask(
   task: Task,
   rule?: Rule,
 ): Promise<Task> {
-  if (!task.typeId) throw new Error(`runRuleForTask: task ${task.id} has no type`);
-  const active = rule ?? getActiveRule(deps.db, task.typeId);
+  if (!task.typeId && !task.chainRuleId) throw new Error(`runRuleForTask: task ${task.id} has no type`);
+  const active = rule ?? ruleForTask(deps, task);
   if (!active) return updateTask(deps.db, task.id, { state: "needs_onboarding" });
 
   const running = updateTask(deps.db, task.id, {
@@ -381,6 +397,36 @@ async function settleRun(
 ): Promise<Task> {
   try {
     const result = await run();
+
+    if (result.suspended?.spawn) {
+      const suspension = result.suspended;
+      // The parent as it should be saved, minus the wait the child creation adds.
+      const settled: Task = {
+        ...task,
+        assignee: suspension.assignee,
+        context: {
+          ...carryPendingChange(deps, task.id, result.context),
+          ruleLog: result.log,
+          ...(result.handoff ? { handoff: result.handoff } : {}),
+        },
+      };
+      const { parent } = createChainChild(deps, settled, active, result.suspended.spawn, 1, suspension);
+      recordAudit(deps.db, {
+        kind: "rule_ran",
+        actor: "system",
+        taskId: task.id,
+        typeId: active.typeId,
+        ruleId: active.id,
+        data: {
+          version: active.version,
+          log: result.log,
+          assignee: suspension.assignee,
+          suspendedAt: suspension.stepId,
+          ...(result.handoff ? { handoff: result.handoff } : {}),
+        },
+      });
+      return await drainQuietly(deps, parent);
+    }
 
     if (result.suspended) {
       const suspension = result.suspended;
@@ -479,6 +525,138 @@ async function settleRun(
       state: "failed",
       context: { ...carryPendingChange(deps, task.id, running.context), error: message },
     });
+  }
+}
+
+/** The `sourceId` of every task a chain spawns. */
+const CHAIN_SOURCE = "chain";
+
+/** How many chain parents may stand above a task that spawns another. */
+const MAX_CHAIN_DEPTH = 5;
+
+/** Chain parents above `task`, counted up to `MAX_CHAIN_DEPTH`; a cycle in
+ *  the parent links (which nothing should create) ends the walk. */
+function chainAncestors(deps: AppDeps, task: Task): number {
+  const seen = new Set<string>([task.id]);
+  let count = 0;
+  let parentId = task.parentId;
+  while (parentId && !seen.has(parentId) && count < MAX_CHAIN_DEPTH) {
+    seen.add(parentId);
+    count += 1;
+    parentId = getTask(deps.db, parentId)?.parentId ?? null;
+  }
+  return count;
+}
+
+type SpawnRequest = NonNullable<SuspendedRun["spawn"]>;
+
+/**
+ * Creates the child task for a `spawn` and parks the parent on it, in one
+ * transaction: the child (found again by its `<parentId>:<stepId>:<attempt>`
+ * key if it already exists, so a repeated settle never makes a second), the
+ * parent's wait row pointing at it, and the parent in `waiting`.
+ *
+ * `parent` is the parent as it should be saved: its `context` and `assignee`
+ * are written with the chain's `context.wait` added. `suspended` is the run to
+ * store in the wait row. A retry passes the stored suspension and `attempt + 1`.
+ *
+ * Throws (leaving nothing written) when the chain is nested too deep or the
+ * spawned type is missing or has no active rule. After commit it audits the
+ * step and starts the child's rule in the background; children skip triage
+ * and dedup. A child that already existed is started only if it never was.
+ */
+function createChainChild(
+  deps: AppDeps,
+  parent: Task,
+  rule: Rule,
+  spawn: SpawnRequest,
+  attempt: number,
+  suspended: SuspendedRun,
+): { child: Task; parent: Task } {
+  if (chainAncestors(deps, parent) >= MAX_CHAIN_DEPTH) {
+    throw new Error(`chain nesting deeper than ${MAX_CHAIN_DEPTH}`);
+  }
+  const type = getTaskType(deps.db, spawn.taskType);
+  if (!type) {
+    throw new Error(`chain step "${spawn.stepId}" names task type ${spawn.taskType}, which does not exist`);
+  }
+  if (!getActiveRule(deps.db, type.id)) {
+    throw new Error(`chain step "${spawn.stepId}" spawns task type "${type.name}", which has no active rule`);
+  }
+
+  const steps = listSpawnSteps(rule.definition);
+  const at = steps.findIndex((s) => s.id === spawn.stepId);
+  // A spawn inside a called rule is not among this rule's own steps.
+  const index = at >= 0 ? at + 1 : 1;
+  const total = Math.max(steps.length, index);
+  const externalId = `${parent.id}:${spawn.stepId}:${attempt}`;
+
+  const { child, parked, created, first } = deps.db.transaction(() => {
+    const existing = findTaskBySource(deps.db, CHAIN_SOURCE, externalId);
+    const first = listChildren(deps.db, parent.id).length === 0;
+    const child =
+      existing ??
+      insertTask(deps.db, {
+        sourceId: CHAIN_SOURCE,
+        externalId,
+        title: spawn.title ?? `${type.name}: ${parent.title}`,
+        body: spawn.brief ?? parent.body,
+        typeId: type.id,
+        parentId: parent.id,
+        chainStep: {
+          stepId: spawn.stepId,
+          index,
+          total,
+          attempt,
+          needsResult: needsResult(rule.definition, spawn.stepId),
+        },
+        context: { parent: { id: parent.id, stepId: spawn.stepId }, chain: spawn.chain },
+      });
+    insertWait(deps.db, {
+      taskId: parent.id,
+      ruleId: rule.id,
+      suspended: { ...suspended, who: child.title },
+      childTaskId: child.id,
+      attempt,
+    });
+    const parked = updateTask(deps.db, parent.id, {
+      context: {
+        ...parent.context,
+        // Shown on the board without another request; removed on resume.
+        wait: {
+          who: child.title,
+          note: null,
+          wakeAt: null,
+          endsOn: [],
+          chain: { index, total, childTaskId: child.id, stepId: spawn.stepId },
+        },
+      },
+      assignee: parent.assignee,
+      state: "waiting",
+    });
+    return { child, parked, created: !existing, first };
+  })();
+
+  const start = created || child.state === "ingested";
+  const audit = { actor: "system" as const, taskId: parent.id, typeId: parent.typeId, ruleId: rule.id };
+  if (first) recordAudit(deps.db, { ...audit, kind: "chain_started", data: { version: rule.version, total } });
+  if (start) {
+    recordAudit(deps.db, {
+      ...audit,
+      kind: "chain_step_started",
+      data: { stepId: spawn.stepId, index, total, attempt, childTaskId: child.id, taskType: type.id },
+    });
+    runInBackground(startChainChild(deps, child));
+  }
+  return { child, parent: parked };
+}
+
+/** Runs a new child's rule directly: its type is fixed, so no triage or dedup. */
+async function startChainChild(deps: AppDeps, child: Task): Promise<void> {
+  try {
+    await runRuleForTask(deps, child);
+  } catch (error) {
+    console.error(`[orchestrator] starting chain child ${child.id} failed:`, error);
   }
 }
 
@@ -672,9 +850,9 @@ async function completeAiAssignedTask(
 export async function rerunStep(deps: AppDeps, taskId: string, stepId: string): Promise<Task> {
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`rerunStep: unknown task ${taskId}`);
-  if (!task.typeId) throw new Error(`rerunStep: task ${taskId} has no type`);
-  const active = getActiveRule(deps.db, task.typeId);
-  if (!active) throw new Error(`rerunStep: no active rule for type ${task.typeId}`);
+  if (!task.typeId && !task.chainRuleId) throw new Error(`rerunStep: task ${taskId} has no type`);
+  const active = ruleForTask(deps, task);
+  if (!active) throw new Error(`rerunStep: no active rule for task ${taskId}`);
 
   const result = await rerunRuleStep(
     executorDepsForRule(deps, active),
@@ -707,9 +885,9 @@ export function getDependents(
 ): { safe: string[]; unsafe: string[] } {
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`getDependents: unknown task ${taskId}`);
-  if (!task.typeId) throw new Error(`getDependents: task ${taskId} has no type`);
-  const active = getActiveRule(deps.db, task.typeId);
-  if (!active) throw new Error(`getDependents: no active rule for type ${task.typeId}`);
+  if (!task.typeId && !task.chainRuleId) throw new Error(`getDependents: task ${taskId} has no type`);
+  const active = ruleForTask(deps, task);
+  if (!active) throw new Error(`getDependents: no active rule for task ${taskId}`);
 
   const ranStepIds = new Set(ruleLogFromContext(task.context).map((entry) => entry.stepId));
   return findDependentSteps(active.definition, ranStepIds, stepId);

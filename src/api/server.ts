@@ -27,6 +27,7 @@ import {
   setTaskPriority,
   refreshPriorityForType,
   waitHasSendInFlight,
+  ruleForTask,
   type AppDeps,
 } from "../orchestrator";
 
@@ -389,8 +390,8 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     const id = c.req.param("id");
     const task = getTask(deps.db, id);
     if (!task) return c.json({ error: "unknown task" }, 404);
-    if (!task.typeId) return c.json({ error: "task has no type" }, 400);
-    const active = getActiveRule(deps.db, task.typeId);
+    if (!task.typeId && !task.chainRuleId) return c.json({ error: "task has no type" }, 400);
+    const active = ruleForTask(deps, task);
     if (!active) return c.json({ error: "no active rule" }, 404);
     const input = await readJson<{ stepId?: string; text?: string; excerpt?: string }>(c);
     if (!input?.stepId?.trim() || !input.text?.trim()) {
@@ -417,8 +418,8 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     if (!task) return c.json({ error: "unknown task" }, 404);
     const stepId = c.req.query("stepId");
     if (!stepId?.trim()) return c.json({ error: "stepId is required" }, 400);
-    if (!task.typeId) return c.json({ error: "task has no type" }, 400);
-    const active = getActiveRule(deps.db, task.typeId);
+    if (!task.typeId && !task.chainRuleId) return c.json({ error: "task has no type" }, 400);
+    const active = ruleForTask(deps, task);
     if (!active) return c.json({ error: "no active rule" }, 404);
     return c.json({ hints: listHintsForStep(deps.db, active.id, stepId.trim()) });
   });
