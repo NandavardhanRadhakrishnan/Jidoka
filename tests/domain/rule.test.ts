@@ -86,3 +86,10 @@ test("a wait step nests inside a branch case", () => {
   });
   expect(parsed.steps).toHaveLength(1);
 });
+
+test("a spawn step needs id, output and taskType", () => {
+  const ok = RuleDefinitionSchema.safeParse({ steps: [{ id: "s", type: "spawn", output: "o", taskType: "t" }] });
+  expect(ok.success).toBe(true);
+  const bad = RuleDefinitionSchema.safeParse({ steps: [{ id: "s", type: "spawn", output: "o" }] });
+  expect(bad.success).toBe(false);
+});

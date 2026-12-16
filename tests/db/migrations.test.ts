@@ -78,3 +78,34 @@ test("task_waits table and wake_at index exist and migrate() re-runs cleanly", (
   expect(names).toContain("task_waits");
   expect(names).toContain("task_waits_wake");
 });
+
+test("chain columns exist, rules.type_id is nullable, and migrate is idempotent", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  migrate(db);
+  const cols = (t: string) =>
+    (db.query(`PRAGMA table_info(${t})`).all() as { name: string; notnull: number }[]);
+  const names = (t: string) => cols(t).map((c) => c.name);
+  expect(names("tasks")).toEqual(expect.arrayContaining(["parent_id", "chain_step", "chain_rule_id"]));
+  expect(names("task_waits")).toEqual(expect.arrayContaining(["child_task_id", "attempt", "stopped_reason"]));
+  expect(names("rules")).toContain("owner_task_id");
+  expect(cols("rules").find((c) => c.name === "type_id")?.notnull).toBe(0);
+});
+
+test("an old-shape rules row survives the rebuild", () => {
+  const db = openDb(":memory:");
+  db.exec("PRAGMA foreign_keys = OFF");
+  db.exec(`CREATE TABLE task_types (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+    examples TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  db.exec(`CREATE TABLE rules (id TEXT PRIMARY KEY, type_id TEXT NOT NULL REFERENCES task_types(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL, status TEXT NOT NULL, definition TEXT NOT NULL, created_at TEXT NOT NULL,
+    UNIQUE (type_id, version))`);
+  db.exec(`INSERT INTO task_types VALUES ('ty','n','d','[]','active','x','x')`);
+  db.exec(`INSERT INTO rules VALUES ('r1','ty',1,'active','{"steps":[{"id":"s","type":"assign","to":"human"}]}','x')`);
+  db.exec("PRAGMA foreign_keys = ON");
+  migrate(db);
+  const row = db.query("SELECT * FROM rules WHERE id = 'r1'").get() as Record<string, unknown>;
+  expect(row.type_id).toBe("ty");
+  expect(row.owner_task_id).toBeNull();
+  expect(row.version).toBe(1);
+});

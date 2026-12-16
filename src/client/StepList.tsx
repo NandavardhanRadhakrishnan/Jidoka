@@ -27,6 +27,8 @@ function defaultStep(type: RuleStep["type"]): RuleStep {
       return { id, type: "call_rule", typeId: "", version: 1 };
     case "wait":
       return { id, type: "wait", output: "", who: "", endsOn: [] };
+    case "spawn":
+      return { id, type: "spawn", output: "", taskType: "" };
   }
 }
 

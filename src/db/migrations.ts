@@ -183,4 +183,13 @@ export const MIGRATIONS: string[] = [
      started_at TEXT NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS task_waits_wake ON task_waits (wake_at)`,
+  // Task chains: child tasks point at their parent, a chain step records its place.
+  `ALTER TABLE tasks ADD COLUMN parent_id TEXT`,
+  `ALTER TABLE tasks ADD COLUMN chain_step TEXT`,
+  `ALTER TABLE tasks ADD COLUMN chain_rule_id TEXT`,
+  `CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent_id)`,
+  `ALTER TABLE task_waits ADD COLUMN child_task_id TEXT`,
+  `ALTER TABLE task_waits ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE task_waits ADD COLUMN stopped_reason TEXT`,
+  `CREATE INDEX IF NOT EXISTS task_waits_child ON task_waits (child_task_id)`,
 ];

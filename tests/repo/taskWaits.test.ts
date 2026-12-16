@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { openDb, migrate } from "../../src/db";
 import type { SuspendedRun } from "../../src/rule/executor";
-import { insertWait, getWait, listDueWaits, claimWait, deleteWait } from "../../src/repo/taskWaits";
+import { insertWait, getWait, listDueWaits, claimWait, deleteWait, markWaitStopped, restartWait, findWaitByChild, listWaitsWithChildren } from "../../src/repo/taskWaits";
 
 function freshDb() {
   const db = openDb(":memory:");
@@ -78,4 +78,26 @@ test("deleteWait returns true then false", () => {
   insertWait(db, { taskId: "t1", ruleId: "r1", suspended: suspended() });
   expect(deleteWait(db, "t1")).toBe(true);
   expect(deleteWait(db, "t1")).toBe(false);
+});
+
+test("child waits: round-trip, stop, find by child, restart", () => {
+  const db = freshDb();
+  const w = insertWait(db, { taskId: "t1", ruleId: "r1", suspended: suspended(), childTaskId: "c1", attempt: 2 });
+  expect(w.childTaskId).toBe("c1");
+  expect(w.attempt).toBe(2);
+  expect(w.stoppedReason).toBeNull();
+  const plain = insertWait(db, { taskId: "t2", ruleId: "r1", suspended: suspended() });
+  expect(plain.childTaskId).toBeNull();
+  expect(plain.attempt).toBe(1);
+
+  markWaitStopped(db, "t1", "boom");
+  expect(findWaitByChild(db, "c1")?.stoppedReason).toBe("boom");
+  expect(findWaitByChild(db, "zzz")).toBeNull();
+  expect(listWaitsWithChildren(db).map((x) => x.taskId)).toEqual(["t1"]);
+
+  restartWait(db, "t1", "c2", 3);
+  const r = getWait(db, "t1")!;
+  expect(r.stoppedReason).toBeNull();
+  expect(r.childTaskId).toBe("c2");
+  expect(r.attempt).toBe(3);
 });

@@ -19,6 +19,8 @@ function stepTitle(step: RuleStep): string {
       return `Branch on ${step.on || "?"}`;
     case "wait":
       return `Wait on ${step.who || "?"}`;
+    case "spawn":
+      return `Spawn ${step.taskType || "?"}`;
   }
 }
 
@@ -42,6 +44,8 @@ function stepDetail(step: RuleStep): string {
       return `${Object.keys(step.cases).length} case(s)${step.default ? " + default" : ""}`;
     case "wait":
       return step.note || waitUntilText(step);
+    case "spawn":
+      return step.brief || "";
   }
 }
 

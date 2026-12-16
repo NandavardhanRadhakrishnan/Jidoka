@@ -66,7 +66,7 @@ function executorDepsForRule(deps: AppDeps, active: Rule) {
       const found = listRules(deps.db, typeId).find((p) => p.version === version);
       return found ? { id: found.id, definition: found.definition } : null;
     },
-    self: { typeId: active.typeId, version: active.version, ruleId: active.id },
+    self: { typeId: active.typeId ?? "", version: active.version, ruleId: active.id },
     getHints: (ruleId: string, stepId: string) =>
       listHintsForStep(deps.db, ruleId, stepId).map((h) => h.text),
   };
@@ -780,6 +780,7 @@ export async function activateTypeRule(
 ): Promise<Rule> {
   const rule = getRule(deps.db, ruleId);
   if (!rule) throw new Error(`activateTypeRule: unknown rule ${ruleId}`);
+  if (!rule.typeId) throw new Error(`activateTypeRule: rule ${ruleId} has no type`);
 
   const active = activateRule(deps.db, ruleId);
   updateTaskType(deps.db, rule.typeId, { status: "active" });
