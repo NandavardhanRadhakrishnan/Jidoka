@@ -38,6 +38,7 @@ import {
 } from "../src/orchestrator";
 import { updateTaskType, getTaskType, listTaskTypes } from "../src/repo/taskTypes";
 import { getRule, getActiveRule, listRules } from "../src/repo/rules";
+import { quoteChainRule } from "./rule/chain.fixture";
 
 function freshDb() {
   const db = openDb(":memory:");
@@ -1511,4 +1512,50 @@ test("running a rule for a task drops a leftover chain proposal (permanent save 
   await runRuleForTask(app, task);
   await settleBackgroundDrains();
   expect(getTask(db, task.id)!.context.chainProposal).toBeUndefined();
+});
+
+test("the quote -> contract -> invoice fixture runs end to end, one child at a time", async () => {
+  const db = freshDb();
+  const { app } = harness(db);
+  const quote = typeWithRule(db, "Quote");
+  const contract = typeWithRule(db, "Contract");
+  const invoice = typeWithRule(db, "Invoice");
+  const parentType = typeWithRule(
+    db,
+    "Sale",
+    quoteChainRule({ quote: quote.type.id, contract: contract.type.id, invoice: invoice.type.id }),
+  );
+  const parent = updateTask(db, insertTask(db, sample).id, { typeId: parentType.type.id });
+
+  await runRuleForTask(app, parent);
+  await settleBackgroundDrains();
+  expect(listChildren(db, parent.id)).toHaveLength(1);
+  const q = onlyChild(db, parent.id);
+  expect(q.typeId).toBe(quote.type.id);
+
+  completeTask(app, q.id, "quote #7, 1200 EUR");
+  await settleBackgroundDrains();
+  expect(listChildren(db, parent.id)).toHaveLength(2);
+  const c = onlyChild(db, parent.id, 1);
+  expect(c.typeId).toBe(contract.type.id);
+  expect(c.body).toContain("quote #7, 1200 EUR");
+  expect(c.context.chain).toMatchObject({ quote: { status: "done", note: "quote #7, 1200 EUR" } });
+
+  completeTask(app, c.id, "contract signed");
+  await settleBackgroundDrains();
+  expect(listChildren(db, parent.id)).toHaveLength(3);
+  const i = onlyChild(db, parent.id, 2);
+  expect(i.typeId).toBe(invoice.type.id);
+  expect(i.body).toContain("contract signed");
+  expect(i.context.chain).toMatchObject({ quote: { note: "quote #7, 1200 EUR" }, contract: { note: "contract signed" } });
+
+  completeTask(app, i.id, "invoice sent");
+  await settleBackgroundDrains();
+
+  const finished = getTask(db, parent.id)!;
+  expect(finished.state).toBe("assigned_human");
+  expect(getWait(db, parent.id)).toBeNull();
+  expect(audits(db, parent.id, "chain_started")).toHaveLength(1);
+  expect(audits(db, parent.id, "chain_step_started")).toHaveLength(3);
+  expect(audits(db, parent.id, "chain_step_done")).toHaveLength(3);
 });
