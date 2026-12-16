@@ -75,7 +75,15 @@ export interface CursorFrame {
   via?: string;
 }
 
-/** Everything needed to continue a run after its `wait` step ends. */
+/** What a chained child task finished with; fed back to a `spawn` step. */
+export interface ChainResult {
+  status: "done" | "skipped";
+  note?: string;
+  outputs?: Record<string, unknown>;
+  drafts?: { taskId: string; label: string }[];
+}
+
+/** Everything needed to continue a run after its `wait` or `spawn` step ends. */
 export interface SuspendedRun {
   cursor: CursorFrame[];
   stepId: string;
@@ -84,6 +92,15 @@ export interface SuspendedRun {
   note?: string;
   wakeAt: string | null;
   endsOn: WaitEnd[];
+  /** Set when the run stopped at a `spawn`; the orchestrator creates the child. */
+  spawn?: {
+    stepId: string;
+    output: string;
+    taskType: string;
+    title: string | null;
+    brief: string | null;
+    chain: Record<string, ChainResult>;
+  };
   context: Record<string, unknown>;
   log: StepLogEntry[];
   assignee: Assignee | null;
@@ -217,6 +234,7 @@ interface ResumePoint {
   cursor: CursorFrame[];
   stepId: string;
   outcome: WaitOutcome;
+  chain?: ChainResult;
 }
 
 function scopeFor(task: Task, state: RunState): TemplateScope {
@@ -422,8 +440,18 @@ async function resumeAt(
     new Error(`resume cursor frame ${frame.via ?? "wait"} does not match ${step.type} step ${step.id}`);
 
   if (frame.via === undefined) {
-    if (rest.length > 0 || step.type !== "wait" || step.id !== resume.stepId) {
+    if (rest.length > 0 || (step.type !== "wait" && step.type !== "spawn") || step.id !== resume.stepId) {
       throw new Error(`resume cursor does not point at wait step ${resume.stepId}`);
+    }
+    if (step.type === "spawn") {
+      if (!resume.chain) throw new Error(`resuming spawn step ${step.id} needs a chain result`);
+      state.context[step.output] = resume.chain.status;
+      state.context.chain = {
+        ...(state.context.chain as Record<string, ChainResult> | undefined),
+        [step.output]: resume.chain,
+      };
+      state.log.push({ stepId: step.id, type: step.type, output: step.output });
+      return;
     }
     state.context[step.output] = resume.outcome;
     state.log.push({ stepId: step.id, type: step.type, output: step.output });
@@ -525,6 +553,31 @@ async function runSteps(
         };
         return;
       }
+      case "spawn": {
+        const all = (state.context.chain ?? {}) as Record<string, ChainResult>;
+        const chain: Record<string, ChainResult> = {};
+        for (const key of step.pass ?? Object.keys(all)) {
+          if (Object.hasOwn(all, key)) chain[key] = all[key]!;
+        }
+        const title = step.title ? renderTemplate(step.title, scope) : null;
+        state.suspended = {
+          cursor: [{ index }],
+          stepId: step.id,
+          output: step.output,
+          who: title ?? "",
+          wakeAt: null,
+          endsOn: [],
+          spawn: {
+            stepId: step.id,
+            output: step.output,
+            taskType: step.taskType,
+            title,
+            brief: step.brief ? renderTemplate(step.brief, scope) : null,
+            chain,
+          },
+        };
+        return;
+      }
     }
   }
 }
@@ -584,6 +637,7 @@ export async function resumeRule(
   task: Task,
   suspended: SuspendedRun,
   outcome: WaitOutcome,
+  chainResult?: ChainResult,
 ): Promise<RunResult> {
   const state: RunState = {
     context: { ...suspended.context },
@@ -599,6 +653,7 @@ export async function resumeRule(
     cursor: suspended.cursor,
     stepId: suspended.stepId,
     outcome,
+    ...(chainResult ? { chain: chainResult } : {}),
   });
 
   return toResult(state);
