@@ -34,6 +34,7 @@ import {
   retryChainStep,
   skipChainStep,
   abandonChain,
+  dismissChainProposal,
   saveOneOffChain,
   promoteChain,
   startChain,
@@ -602,6 +603,14 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
       }
     });
   }
+
+  app.post("/api/tasks/:id/chain/dismiss-proposal", (c) => {
+    const id = c.req.param("id");
+    const task = getTask(deps.db, id);
+    if (!task) return c.json({ error: "unknown task" }, 404);
+    if (!task.context.chainProposal) return c.json({ error: "task has no chain proposal" }, 409);
+    return c.json({ task: dismissChainProposal(deps, id) });
+  });
 
   app.post("/api/tasks/:id/chain/one-off", async (c) => {
     const id = c.req.param("id");

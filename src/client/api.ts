@@ -421,6 +421,8 @@ export const api = {
   chainSkip: (taskId: string, confirm?: boolean) => postSkip(taskId, confirm === true),
   chainAbandon: (taskId: string) =>
     json<{ task: Task }>(`/api/tasks/${taskId}/chain/abandon`, { method: "POST" }).then((r) => r.task),
+  dismissChainProposal: (taskId: string) =>
+    json<{ task: Task }>(`/api/tasks/${taskId}/chain/dismiss-proposal`, { method: "POST" }).then((r) => r.task),
   saveOneOff: (taskId: string, definition: RuleDefinition, acknowledgedWriteTools?: string[]) =>
     json<{ task: Task }>(`/api/tasks/${taskId}/chain/one-off`, {
       method: "POST",

@@ -426,3 +426,27 @@ test("a spawn/assign-only definition needs no acknowledgement even when write to
   expect(start.status).toBe(201);
   await settleBackgroundDrains();
 });
+
+// ---- POST chain/dismiss-proposal ----
+
+test("dismiss-proposal removes context.chainProposal and keeps the rest of the context", async () => {
+  const h = harness();
+  const task = updateTask(h.db, insertTask(h.db, sample).id, {
+    state: "needs_onboarding",
+    context: { keep: "me", chainProposal: { steps: [{ typeId: "t1", reason: "because" }] } },
+  });
+  const { status, json } = await h.req(`/api/tasks/${task.id}/chain/dismiss-proposal`, "POST");
+  expect(status).toBe(200);
+  expect(json.task.context.chainProposal).toBeUndefined();
+  const stored = getTask(h.db, task.id)!;
+  expect(stored.context.chainProposal).toBeUndefined();
+  expect(stored.context.keep).toBe("me");
+  expect(stored.state).toBe("needs_onboarding");
+});
+
+test("dismiss-proposal: 404 for an unknown task, 409 when there is no proposal", async () => {
+  const h = harness();
+  expect((await h.req("/api/tasks/nope/chain/dismiss-proposal", "POST")).status).toBe(404);
+  const task = insertTask(h.db, sample);
+  expect((await h.req(`/api/tasks/${task.id}/chain/dismiss-proposal`, "POST")).status).toBe(409);
+});

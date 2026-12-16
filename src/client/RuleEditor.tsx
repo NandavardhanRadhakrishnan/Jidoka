@@ -6,6 +6,8 @@ import { splitToolName } from "../mcp/names";
 import { api, type Hint, type ModelOption, type Rule, type TypeWithRules } from "./api";
 import { StepList } from "./StepList";
 import { RuleFlow } from "./RuleFlow";
+import { SaveChoice } from "./SaveChoice";
+import { hasSpawnStep } from "./chain";
 
 function flattenSteps(steps: RuleStep[]): RuleStep[] {
   const out: RuleStep[] = [];
@@ -49,22 +51,37 @@ export function RuleEditor({
   onSaved,
   onDraftSaved,
   beforeGenerate,
+  presetDefinition,
+  presetView,
+  onSaveChoice,
 }: {
   type: TypeWithRules;
   initialRule?: Rule;
   onSaved: () => Promise<void>;
   onDraftSaved?: () => Promise<void>;
   beforeGenerate?: () => Promise<void>;
+  /** A definition to review on open (not yet saved), e.g. a composed chain. */
+  presetDefinition?: RuleDefinition;
+  presetView?: "flow" | "editor";
+  /**
+   * Offered when the definition has a spawn step: the person picks between making it
+   * the type's rule and running it for one task. Only the one-off half is the caller's.
+   */
+  onSaveChoice?: {
+    /** Runs the definition for the one task; resolves when that is done. */
+    oneOff: (definition: RuleDefinition, acknowledgedWriteTools: string[] | undefined) => Promise<void>;
+  };
 }) {
   const [description, setDescription] = useState("");
-  const [definition, setDefinition] = useState<RuleDefinition | null>(initialRule?.definition ?? null);
+  const [definition, setDefinition] = useState<RuleDefinition | null>(initialRule?.definition ?? presetDefinition ?? null);
+  const [choosing, setChoosing] = useState(false);
   const [draftId, setDraftId] = useState<string | null>(initialRule?.status === "draft" ? initialRule.id : null);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [tools, setTools] = useState<ToolSpec[]>([]);
   const [allTypes, setAllTypes] = useState<TypeWithRules[]>([type]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"flow" | "editor">("flow");
+  const [view, setView] = useState<"flow" | "editor">(presetView ?? "flow");
   const [hints, setHints] = useState<Hint[]>([]);
   const [reconciliation, setReconciliation] = useState<ReconciliationState | null>(null);
   const [ackWriteTools, setAckWriteTools] = useState(false);
@@ -176,6 +193,17 @@ export function RuleEditor({
     } finally {
       setBusy(false);
     }
+  }
+
+  /** The permanent half of the save choice: the existing save-then-activate path. */
+  async function saveAndActivate(acknowledged: string[]) {
+    if (!definition) return;
+    const rule = await api.saveRule(type.id, definition);
+    setDraftId(rule.id);
+    if (onDraftSaved) await onDraftSaved();
+    await api.activate(rule.id, acknowledged);
+    setChoosing(false);
+    await onSaved();
   }
 
   const hintsByStep = hints.reduce<Map<string, Hint[]>>((groups, hint) => {
@@ -341,11 +369,30 @@ export function RuleEditor({
             </label>
           )}
 
+          {choosing && onSaveChoice && (
+            <SaveChoice
+              typeName={type.name}
+              writeTools={writeTools}
+              onCancel={() => setChoosing(false)}
+              onPermanent={saveAndActivate}
+              onOneOff={async (ack) => {
+                await onSaveChoice.oneOff(definition, ack);
+                setChoosing(false);
+              }}
+            />
+          )}
+
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn btn-secondary" disabled={busy} onClick={saveAsNewVersion}>
-              Save as new version
-            </button>
-            {draftId && (
+            {onSaveChoice && hasSpawnStep(definition) ? (
+              <button className="btn btn-primary" disabled={busy} onClick={() => setChoosing(true)}>
+                Save…
+              </button>
+            ) : (
+              <button className="btn btn-secondary" disabled={busy} onClick={saveAsNewVersion}>
+                Save as new version
+              </button>
+            )}
+            {draftId && !(onSaveChoice && hasSpawnStep(definition)) && (
               <button
                 className="btn btn-primary"
                 disabled={busy || (writeTools.length > 0 && !ackWriteTools)}

@@ -1110,6 +1110,15 @@ export async function skipChainStep(deps: AppDeps, parentId: string): Promise<Ta
   );
 }
 
+/** Drops the chain triage proposed on a new-type task ("No, it's a new type"); the rest of the task is untouched. */
+export function dismissChainProposal(deps: AppDeps, taskId: string): Task {
+  const task = getTask(deps.db, taskId);
+  if (!task) throw new Error(`unknown task ${taskId}`);
+  if (!task.context.chainProposal) throw new Error("task has no chain proposal");
+  const { chainProposal: _dropped, ...context } = task.context;
+  return updateTask(deps.db, taskId, { context });
+}
+
 /**
  * Ends a stopped chain for good: the wait is deleted and the parent is
  * `dismissed`. Steps not yet started are never created, and children already

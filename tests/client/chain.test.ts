@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { chainStepView, noteRequiredFor, noteLabelFor, spawnableTypes, earlierSpawnOutputs, writeToolsFromError } from "../../src/client/chain";
+import { chainStepView, noteRequiredFor, noteLabelFor, spawnableTypes, earlierSpawnOutputs, writeToolsFromError, readChainProposal, moveItem, composeInputFromSteps, hasSpawnStep } from "../../src/client/chain";
 import { ApiError } from "../../src/client/api";
 import type { Task } from "../../src/domain/task";
 import type { RuleStep } from "../../src/domain/rule";
@@ -108,5 +108,43 @@ describe("waitEndsText", () => {
   });
   test("ordinary wait with none keeps the old shape", () => {
     expect(waitEndsText([], false)).toBe("Ends when .");
+  });
+});
+
+describe("onboarding chain proposal helpers", () => {
+  test("readChainProposal returns the steps, or null for a missing or malformed proposal", () => {
+    expect(readChainProposal({})).toBeNull();
+    expect(readChainProposal({ chainProposal: { steps: [] } })).toBeNull();
+    expect(readChainProposal({ chainProposal: { steps: [{ typeId: 1 }] } })).toBeNull();
+    expect(readChainProposal({ chainProposal: { steps: [{ typeId: "a", reason: "r" }, { typeId: "b" }] } })).toEqual([
+      { typeId: "a", reason: "r" },
+      { typeId: "b", reason: "" },
+    ]);
+  });
+
+  test("moveItem swaps with a neighbour and ignores moves off either end", () => {
+    expect(moveItem(["a", "b", "c"], 1, -1)).toEqual(["b", "a", "c"]);
+    expect(moveItem(["a", "b", "c"], 1, 1)).toEqual(["a", "c", "b"]);
+    expect(moveItem(["a", "b"], 0, -1)).toEqual(["a", "b"]);
+    expect(moveItem(["a", "b"], 1, 1)).toEqual(["a", "b"]);
+  });
+
+  test("composeInputFromSteps keeps ticked steps in order and drops unticked ones", () => {
+    const steps = [
+      { key: "1", typeId: "a", ticked: true },
+      { key: "2", typeId: "b", ticked: false },
+      { key: "3", typeId: "c", ticked: true },
+    ];
+    expect(composeInputFromSteps(steps)).toEqual({ steps: [{ typeId: "a" }, { typeId: "c" }] });
+    expect(composeInputFromSteps(steps.map((s) => ({ ...s, ticked: false })))).toBeNull();
+  });
+
+  test("hasSpawnStep finds a spawn at the top level or inside a branch", () => {
+    const spawn = { id: "s", type: "spawn", output: "o", taskType: "t" } as RuleStep;
+    const assign = { id: "a", type: "assign", to: "human" } as RuleStep;
+    expect(hasSpawnStep({ steps: [assign] })).toBe(false);
+    expect(hasSpawnStep({ steps: [assign, spawn] })).toBe(true);
+    const branch = { id: "b", type: "branch", on: "x", cases: { y: [spawn] } } as unknown as RuleStep;
+    expect(hasSpawnStep({ steps: [branch] })).toBe(true);
   });
 });

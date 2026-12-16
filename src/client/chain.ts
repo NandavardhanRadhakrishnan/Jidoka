@@ -57,3 +57,45 @@ export function waitEndsText(ends: string[], isChainWait: boolean): string {
   const all = isChainWait ? ["the current step finishes", ...ends] : ends;
   return `Ends when ${all.join(", or when ")}.`;
 }
+
+/** The ordered types triage proposed for a new-type task; null when there is no usable proposal. */
+export function readChainProposal(context: Record<string, unknown>): { typeId: string; reason: string }[] | null {
+  const steps = (context.chainProposal as { steps?: unknown } | undefined)?.steps;
+  if (!Array.isArray(steps) || steps.length === 0) return null;
+  const out: { typeId: string; reason: string }[] = [];
+  for (const s of steps) {
+    const typeId = (s as { typeId?: unknown } | null)?.typeId;
+    if (typeof typeId !== "string") return null;
+    const reason = (s as { reason?: unknown }).reason;
+    out.push({ typeId, reason: typeof reason === "string" ? reason : "" });
+  }
+  return out;
+}
+
+/** A copy of `list` with the item at `index` moved by `delta`; a move off either end changes nothing. */
+export function moveItem<T>(list: T[], index: number, delta: -1 | 1): T[] {
+  const to = index + delta;
+  if (to < 0 || to >= list.length) return list;
+  const next = list.slice();
+  [next[index], next[to]] = [next[to]!, next[index]!];
+  return next;
+}
+
+/** The compose route's body for the ticked steps, in order; null when none is ticked. */
+export function composeInputFromSteps(
+  steps: { typeId: string; ticked: boolean }[],
+): { steps: { typeId: string }[] } | null {
+  const ticked = steps.filter((s) => s.ticked).map((s) => ({ typeId: s.typeId }));
+  return ticked.length > 0 ? { steps: ticked } : null;
+}
+
+/** Whether a rule starts a chain: it has a spawn step, at the top level or inside a branch. */
+export function hasSpawnStep(definition: { steps: RuleStep[] }): boolean {
+  const any = (steps: RuleStep[]): boolean =>
+    steps.some(
+      (s) =>
+        s.type === "spawn" ||
+        (s.type === "branch" && (Object.values(s.cases).some(any) || (s.default ? any(s.default) : false))),
+    );
+  return any(definition.steps);
+}
