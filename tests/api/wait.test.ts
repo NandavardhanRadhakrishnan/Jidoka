@@ -114,7 +114,7 @@ test("GET wait returns the wait fields, then null after resume", async () => {
 
   await req(`/api/tasks/${task.id}/wait/resume`, "POST");
   const after = await req(`/api/tasks/${task.id}/wait`);
-  expect(await after.json()).toEqual({ wait: null });
+  expect(await after.json()).toEqual({ wait: null, chain: null });
 });
 
 test("GET wait answers 404 for an unknown task", async () => {

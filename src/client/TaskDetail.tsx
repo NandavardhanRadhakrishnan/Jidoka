@@ -4,8 +4,10 @@ import type { Hint } from "../domain/hint";
 import { PRIORITIES, type Priority } from "../domain/priority";
 import { api, type HandoffTarget } from "./api";
 import { Handoff, openUrlTargets } from "./Handoff";
-import { daysUntil, deadlineUrgency, priorityBadge, readContextWait, showsHandoff, taskAge, waitDueLabel } from "./columns";
+import { daysUntil, deadlineUrgency, priorityBadge, readChainProgress, readContextWait, showsHandoff, taskAge, waitDueLabel } from "./columns";
 import { Icon } from "./icons";
+import { ChainPanel } from "./ChainPanel";
+import { isLiveChainParent, noteLabelFor, noteRequiredFor, parentStoppedOnTask, waitEndsText } from "./chain";
 import { SelectTrigger } from "./SelectTrigger";
 import { TaskPeople } from "./TaskPeople";
 
@@ -49,6 +51,9 @@ const INTERNAL_KEYS = new Set([
   "urgency",
   "priorityOverride",
   "wait",
+  "chainProposal",
+  "chainStop",
+  "parent",
 ]);
 
 function kindBadgeLabel(type: string): string {
@@ -657,14 +662,21 @@ export function TaskDetail({
   onChanged,
   onClose,
   onMarkDuplicate,
+  onOpenTask,
 }: {
   task: Task;
   allTasks: Task[];
   onChanged: () => Promise<void>;
   onClose: () => void;
   onMarkDuplicate: (ofTaskId: string) => Promise<void>;
+  /** Opens another task in this drawer (a chain's parent or step). */
+  onOpenTask: (taskId: string) => void;
 }) {
   const [note, setNote] = useState("");
+  const noteRequired = noteRequiredFor(task, allTasks.find((t) => t.id === task.parentId));
+  // The parent's Retry/Skip/Abandon act on this step; closing it here would be lost.
+  const stoppedOnThis = parentStoppedOnTask(task, allTasks);
+  const chainParentLive = isLiveChainParent(task);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<HandoffTarget[] | null>(
@@ -895,6 +907,8 @@ export function TaskDetail({
 
           {typeof task.context.error === "string" && <p className="error-text">Rule failed: {task.context.error}</p>}
 
+          <ChainPanel task={task} allTasks={allTasks} onOpenTask={onOpenTask} onChanged={onChanged} />
+
           {task.state === "waiting" &&
             (() => {
               const wait = readContextWait(task.context);
@@ -915,7 +929,7 @@ export function TaskDetail({
                   </div>
                   {wait.note && <p style={{ fontSize: 13 }}>{wait.note}</p>}
                   <p className="text-muted" style={{ fontSize: 12 }}>
-                    Ends when {ends.join(", or when ")}.
+                    {waitEndsText(ends, readChainProgress(task.context) !== null)}
                   </p>
                   {showsHandoff(task.state, handoff) && (
                     <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />
@@ -943,11 +957,17 @@ export function TaskDetail({
               {showsHandoff(task.state, handoff) && (
                 <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />
               )}
+              {noteRequired && (
+                <div className="field">
+                  <label>{noteLabelFor(task)}</label>
+                  <textarea className="input" rows={3} value={note} placeholder="Write what you found or decided" onChange={(e) => setNote(e.target.value)} />
+                </div>
+              )}
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <button className="btn btn-primary" disabled={busy} onClick={() => void pickUp()}>
                   {task.context.pickedUpAt ? "Open everything again" : "Pick up"}
                 </button>
-                <button className="btn btn-secondary" disabled={busy} onClick={() => void act(() => api.completeTask(task.id, note))}>
+                <button className="btn btn-secondary" disabled={busy || (noteRequired && note.trim() === "")} onClick={() => void act(() => api.completeTask(task.id, note))}>
                   Mark done
                 </button>
               </div>
@@ -967,6 +987,10 @@ export function TaskDetail({
             <p className="text-muted">
               Triage judged this doesn&rsquo;t need your attention. If the source item changes, it is triaged again.
             </p>
+          ) : stoppedOnThis ? (
+            <p className="text-muted">
+              This step stopped its chain. Retry, skip or abandon it from the chain&rsquo;s task.
+            </p>
           ) : task.state !== "assigned_human" ? (
             <section className="drawer-section">
               <div className="field">
@@ -984,8 +1008,14 @@ export function TaskDetail({
               <button
                 className="btn btn-secondary"
                 style={{ alignSelf: "flex-start" }}
-                disabled={task.state === "processing"}
-                title={task.state === "processing" ? "Can't merge away a task while its rule is running" : undefined}
+                disabled={task.state === "processing" || chainParentLive}
+                title={
+                  task.state === "processing"
+                    ? "Can't merge away a task while its rule is running"
+                    : chainParentLive
+                      ? "Can't merge away a task while its chain is running or stopped"
+                      : undefined
+                }
                 onClick={() => setDedupOpen(true)}
               >
                 Mark as duplicate of…

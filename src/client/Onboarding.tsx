@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { Task } from "../domain/task";
 import { api, type TypeWithRules } from "./api";
 import { RuleEditor } from "./RuleEditor";
+import { ChainProposal, type ChainChoice } from "./ChainProposal";
+import { readChainProposal } from "./chain";
 
 const STEPS = ["Review the type", "Describe & build the rule"];
 
@@ -20,6 +22,8 @@ export function Onboarding({
   const [description, setDescription] = useState(type.description);
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
+  const [proposalGone, setProposalGone] = useState(false);
+  const [choice, setChoice] = useState<ChainChoice | null>(null);
 
   async function saveTypeEdits() {
     if (name !== type.name || description !== type.description) {
@@ -45,6 +49,18 @@ export function Onboarding({
             First task: {task.title}. Check the name and description below — they are what every future task gets
             classified against.
           </p>
+          {!proposalGone && readChainProposal(task.context) && (
+            <ChainProposal
+              task={task}
+              typeId={type.id}
+              beforeBuild={saveTypeEdits}
+              onChoose={(c) => {
+                setChoice(c);
+                setStep(2);
+              }}
+              onDismissed={() => setProposalGone(true)}
+            />
+          )}
           <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 560, marginTop: 16 }}>
             <div className="field">
               <label>Type name</label>
@@ -66,6 +82,18 @@ export function Onboarding({
             anything runs.
           </p>
           <RuleEditor
+            key={choice ? JSON.stringify(choice) : "none"}
+            initialRule={choice?.kind === "draft" ? choice.rule : undefined}
+            presetDefinition={choice?.kind === "definition" ? choice.definition : undefined}
+            presetView={choice?.kind === "definition" ? choice.view : undefined}
+            onSaveChoice={{
+              // The one-off run removes the proposed type if nothing else uses it, so its edits are not saved first.
+              oneOff: async (definition, ack) => {
+                await api.saveOneOff(task.id, definition, ack);
+                await onDone();
+                onClose();
+              },
+            }}
             type={{ ...type, name, description }}
             beforeGenerate={saveTypeEdits}
             onDraftSaved={onDone}

@@ -4,12 +4,15 @@ import { RuleDefinitionSchema } from "../domain/rule";
 import { isPriority, type Priority } from "../domain/priority";
 import { validateReferences } from "../rule/builder";
 import { computeWriteTools } from "../rule/writeTools";
-import { findTaskBySource, getTask, insertTask, listTasks } from "../repo/tasks";
+import { findTaskBySource, getTask, insertTask, listChildren, listTasks } from "../repo/tasks";
 import { getTaskType, listTaskTypes, mergeTaskType, updateTaskType } from "../repo/taskTypes";
 import { getActiveRule, getRule, insertRule, listRules } from "../repo/rules";
 import { deleteHint, insertHint, listHintsForRule, listHintsForStep } from "../repo/hints";
 import { listAudit, recordAudit } from "../repo/audit";
 import { getWait } from "../repo/taskWaits";
+import { buildChainDefinition, listSpawnSteps, needsResult } from "../rule/chain";
+import type { RuleDefinition } from "../domain/rule";
+import type { Task } from "../domain/task";
 import {
   activateTypeRule,
   completeTask,
@@ -27,8 +30,25 @@ import {
   setTaskPriority,
   refreshPriorityForType,
   waitHasSendInFlight,
+  ruleForTask,
+  retryChainStep,
+  skipChainStep,
+  abandonChain,
+  dismissChainProposal,
+  saveOneOffChain,
+  promoteChain,
+  startChain,
+  draftChainRule,
+  chainTypeInfo,
+  assertChainValid,
+  ChainNoteRequired,
   type AppDeps,
 } from "../orchestrator";
+
+/** States a task is mid-run in; a one-off chain cannot be attached then. */
+const RUNNING_STATES = new Set<Task["state"]>(["processing", "waiting", "chain_stopped"]);
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const SEND_IN_FLIGHT = "a draft is being sent; try again when it finishes";
 
@@ -139,7 +159,12 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     if (task.state === "done") return c.json({ task });
 
     const input = await readJson<{ note?: string }>(c);
-    return c.json({ task: completeTask(deps, id, input?.note) });
+    try {
+      return c.json({ task: completeTask(deps, id, input?.note) });
+    } catch (error) {
+      if (error instanceof ChainNoteRequired) return c.json({ error: error.message }, 400);
+      throw error;
+    }
   });
 
   app.post("/api/tasks/:id/reopen", (c) => {
@@ -150,12 +175,15 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
 
   app.get("/api/tasks/:id/wait", (c) => {
     const id = c.req.param("id");
-    if (!getTask(deps.db, id)) return c.json({ error: "unknown task" }, 404);
+    const task = getTask(deps.db, id);
+    if (!task) return c.json({ error: "unknown task" }, 404);
     const wait = getWait(deps.db, id);
+    const shown = (task.context.wait as { chain?: unknown } | undefined)?.chain;
     return c.json({
       wait: wait
         ? { who: wait.who, note: wait.note, wakeAt: wait.wakeAt, endsOn: wait.endsOn, startedAt: wait.startedAt }
         : null,
+      chain: shown ?? null,
     });
   });
 
@@ -302,40 +330,56 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     }
   });
 
+  /**
+   * Write-tool grants are approved once, when a rule becomes active — not per
+   * call at runtime — so every route that activates a rule must pass this gate:
+   * the body's `acknowledgedWriteTools` must exactly match the definition's
+   * write tools. Returns the tools, or the 400 response to send.
+   */
+  async function writeToolGate(
+    c: Context,
+    definition: RuleDefinition,
+  ): Promise<{ required: string[] } | { response: Response }> {
+    const required = computeWriteTools(definition, deps.mcp.listTools());
+    if (required.length === 0) return { required };
+    const input = await readJson<{ acknowledgedWriteTools?: string[] }>(c);
+    const acknowledged = input?.acknowledgedWriteTools ?? [];
+    const acknowledgedSet = new Set(acknowledged);
+    const requiredSet = new Set(required);
+    const missing = required.filter((tool) => !acknowledgedSet.has(tool));
+    const extra = acknowledged.filter((tool) => !requiredSet.has(tool));
+    if (!missing.length && !extra.length) return { required };
+    return {
+      response: c.json(
+        {
+          error: "acknowledgedWriteTools must exactly match this rule's write tools before it can be activated",
+          required,
+          ...(missing.length ? { missing } : {}),
+          ...(extra.length ? { extra } : {}),
+        },
+        400,
+      ),
+    };
+  }
+
   app.post("/api/rules/:id/activate", async (c) => {
     const id = c.req.param("id");
     const rule = getRule(deps.db, id);
     if (!rule) return c.json({ error: "unknown rule" }, 404);
 
-    // Write-tool grants are approved once, here, at activation — not per call
-    // at runtime — so this is the one place that must be impossible to route
-    // around, from the UI or any other caller.
-    const required = computeWriteTools(rule.definition, deps.mcp.listTools());
-    if (required.length > 0) {
-      const input = await readJson<{ acknowledgedWriteTools?: string[] }>(c);
-      const acknowledged = input?.acknowledgedWriteTools ?? [];
-      const acknowledgedSet = new Set(acknowledged);
-      const requiredSet = new Set(required);
-      const missing = required.filter((tool) => !acknowledgedSet.has(tool));
-      const extra = acknowledged.filter((tool) => !requiredSet.has(tool));
-      if (missing.length || extra.length) {
-        return c.json(
-          {
-            error:
-              "acknowledgedWriteTools must exactly match this rule's write tools before it can be activated",
-            required,
-            ...(missing.length ? { missing } : {}),
-            ...(extra.length ? { extra } : {}),
-          },
-          400,
-        );
-      }
-    }
+    const gate = await writeToolGate(c, rule.definition);
+    if ("response" in gate) return gate.response;
+    const required = gate.required;
 
     // Waiting tasks are processed after the response; the board shows them move.
-    return c.json({
-      rule: await activateTypeRule(deps, id, { background: true, acknowledgedWriteTools: required }),
-    });
+    try {
+      return c.json({
+        rule: await activateTypeRule(deps, id, { background: true, acknowledgedWriteTools: required }),
+      });
+    } catch (error) {
+      // A chain that is invalid or loops back on its own type.
+      return c.json({ error: messageOf(error) }, 400);
+    }
   });
 
   app.get("/api/mcp/tools", (c) => c.json({ tools: deps.mcp.listTools() }));
@@ -357,6 +401,12 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     const problems = validateReferences(parsed.data, deps.mcp.listTools(), modelCatalog(deps.modelProvider));
     if (problems.length) {
       return c.json({ error: problems.join("; ") }, 400);
+    }
+
+    try {
+      assertChainValid(deps, parsed.data, id);
+    } catch (error) {
+      return c.json({ error: messageOf(error) }, 400);
     }
 
     return c.json({ rule: insertRule(deps.db, { typeId: id, definition: parsed.data }) });
@@ -389,8 +439,8 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     const id = c.req.param("id");
     const task = getTask(deps.db, id);
     if (!task) return c.json({ error: "unknown task" }, 404);
-    if (!task.typeId) return c.json({ error: "task has no type" }, 400);
-    const active = getActiveRule(deps.db, task.typeId);
+    if (!task.typeId && !task.chainRuleId) return c.json({ error: "task has no type" }, 400);
+    const active = ruleForTask(deps, task);
     if (!active) return c.json({ error: "no active rule" }, 404);
     const input = await readJson<{ stepId?: string; text?: string; excerpt?: string }>(c);
     if (!input?.stepId?.trim() || !input.text?.trim()) {
@@ -417,8 +467,8 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     if (!task) return c.json({ error: "unknown task" }, 404);
     const stepId = c.req.query("stepId");
     if (!stepId?.trim()) return c.json({ error: "stepId is required" }, 400);
-    if (!task.typeId) return c.json({ error: "task has no type" }, 400);
-    const active = getActiveRule(deps.db, task.typeId);
+    if (!task.typeId && !task.chainRuleId) return c.json({ error: "task has no type" }, 400);
+    const active = ruleForTask(deps, task);
     if (!active) return c.json({ error: "no active rule" }, 404);
     return c.json({ hints: listHintsForStep(deps.db, active.id, stepId.trim()) });
   });
@@ -447,6 +497,240 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
       return c.json(getDependents(deps, id, stepId.trim()));
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 409);
+    }
+  });
+
+  // ---- task chains ----
+
+  /** A definition from the client, parsed and checked; the message when it is not usable. */
+  function checkDefinition(
+    raw: unknown,
+    ownerTypeId: string | null,
+  ): { definition: RuleDefinition } | { error: string } {
+    if (!raw) return { error: "definition is required" };
+    const parsed = RuleDefinitionSchema.safeParse(raw);
+    if (!parsed.success) {
+      return { error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") };
+    }
+    const problems = validateReferences(
+      parsed.data,
+      deps.mcp.listTools(),
+      modelCatalog(deps.modelProvider),
+      chainTypeInfo(deps),
+    );
+    if (problems.length) return { error: problems.join("; ") };
+    try {
+      assertChainValid(deps, parsed.data, ownerTypeId);
+    } catch (error) {
+      return { error: messageOf(error) };
+    }
+    return { definition: parsed.data };
+  }
+
+  app.get("/api/tasks/:id/chain", (c) => {
+    const id = c.req.param("id");
+    const task = getTask(deps.db, id);
+    if (!task) return c.json({ error: "unknown task" }, 404);
+
+    const rule = ruleForTask(deps, task);
+    const spawns = rule ? listSpawnSteps(rule.definition) : [];
+    if (!rule || spawns.length === 0) return c.json({ steps: [], stop: null, kind: null, children: [] });
+
+    const children = listChildren(deps.db, id);
+    const wait = getWait(deps.db, id);
+    const results = (task.context.chain ?? {}) as Record<string, { status?: string } | undefined>;
+    const names = new Map(chainTypeInfo(deps).map((t) => [t.id, t.name]));
+
+    const steps = spawns.map((spawn, i) => {
+      const mine = children.filter((child) => child.chainStep?.stepId === spawn.id);
+      const latest = mine.reduce<Task | null>(
+        (best, child) => (!best || child.chainStep!.attempt > best.chainStep!.attempt ? child : best),
+        null,
+      );
+      const onWait = wait?.suspended.spawn?.stepId === spawn.id;
+      let status: "done" | "current" | "stopped" | "pending" | "skipped";
+      if (results[spawn.output]?.status === "skipped") status = "skipped";
+      else if (onWait) status = wait!.stoppedReason ? "stopped" : "current";
+      else if (latest?.state === "done") status = "done";
+      else if (latest && (latest.state === "failed" || latest.state === "dismissed")) status = "stopped";
+      else status = latest ? "current" : "pending";
+      return {
+        stepId: spawn.id,
+        index: i + 1,
+        taskType: spawn.taskType,
+        taskTypeName: names.get(spawn.taskType) ?? spawn.taskType,
+        status,
+        childTaskId: onWait && wait!.childTaskId ? wait!.childTaskId : (latest?.id ?? null),
+        attempts: mine.length,
+      };
+    });
+
+    const stoppedStep = wait?.stoppedReason ? wait.suspended.spawn?.stepId : undefined;
+    const typeRule = task.typeId ? getActiveRule(deps.db, task.typeId) : null;
+    const kind = typeRule && listSpawnSteps(typeRule.definition).length > 0 ? "type" : "one_off";
+    return c.json({
+      steps,
+      stop: stoppedStep ? { stepId: stoppedStep, reason: wait!.stoppedReason } : null,
+      kind,
+      children,
+    });
+  });
+
+  for (const action of ["retry", "skip", "abandon"] as const) {
+    app.post(`/api/tasks/:id/chain/${action}`, async (c) => {
+      const id = c.req.param("id");
+      const task = getTask(deps.db, id);
+      if (!task) return c.json({ error: "unknown task" }, 404);
+      try {
+        if (action === "retry") return c.json({ task: await retryChainStep(deps, id) });
+        if (action === "abandon") return c.json({ task: abandonChain(deps, id) });
+
+        const wait = task.state === "chain_stopped" ? getWait(deps.db, id) : null;
+        const stepId = wait?.suspended.spawn?.stepId;
+        if (wait && stepId && wait.stoppedReason) {
+          const input = await readJson<{ confirm?: boolean }>(c);
+          const rule = getRule(deps.db, wait.ruleId);
+          if (rule && needsResult(rule.definition, stepId) && input?.confirm !== true) {
+            return c.json(
+              { error: "a later step uses this step's result; skipping leaves it without one", warn: true },
+              409,
+            );
+          }
+        }
+        return c.json({ task: await skipChainStep(deps, id) });
+      } catch (error) {
+        return c.json({ error: messageOf(error) }, 409);
+      }
+    });
+  }
+
+  app.post("/api/tasks/:id/chain/dismiss-proposal", (c) => {
+    const id = c.req.param("id");
+    const task = getTask(deps.db, id);
+    if (!task) return c.json({ error: "unknown task" }, 404);
+    if (!task.context.chainProposal) return c.json({ error: "task has no chain proposal" }, 409);
+    return c.json({ task: dismissChainProposal(deps, id) });
+  });
+
+  app.post("/api/tasks/:id/chain/one-off", async (c) => {
+    const id = c.req.param("id");
+    const task = getTask(deps.db, id);
+    if (!task) return c.json({ error: "unknown task" }, 404);
+    if (task.chainRuleId) return c.json({ error: "task already has a one-off chain" }, 409);
+    if (RUNNING_STATES.has(task.state)) {
+      return c.json({ error: `task is ${task.state}; a chain can't be attached while it runs` }, 409);
+    }
+    const input = await readJson<{ definition?: unknown }>(c);
+    const checked = checkDefinition(input?.definition, null);
+    if ("error" in checked) return c.json({ error: checked.error }, 400);
+    const gate = await writeToolGate(c, checked.definition);
+    if ("response" in gate) return gate.response;
+    try {
+      return c.json({
+        task: await saveOneOffChain(deps, id, checked.definition, { acknowledgedWriteTools: gate.required }),
+      });
+    } catch (error) {
+      return c.json({ error: messageOf(error) }, 400);
+    }
+  });
+
+  app.post("/api/tasks/:id/chain/promote", async (c) => {
+    const id = c.req.param("id");
+    const task = getTask(deps.db, id);
+    if (!task) return c.json({ error: "unknown task" }, 404);
+    const rule = task.chainRuleId ? getRule(deps.db, task.chainRuleId) : null;
+    if (!rule || rule.typeId !== null || rule.ownerTaskId !== id) {
+      return c.json({ error: "task has no one-off chain of its own" }, 409);
+    }
+    const input = await readJson<{ typeId?: string; name?: string; description?: string }>(c);
+    let target: { typeId: string } | { name: string; description: string };
+    if (input?.typeId) {
+      if (!getTaskType(deps.db, input.typeId)) return c.json({ error: "unknown type" }, 400);
+      target = { typeId: input.typeId };
+    } else if (input?.name?.trim() && input.description?.trim()) {
+      target = { name: input.name.trim(), description: input.description.trim() };
+    } else {
+      return c.json({ error: "typeId, or name and description, is required" }, 400);
+    }
+    const gate = await writeToolGate(c, rule.definition);
+    if ("response" in gate) return gate.response;
+    try {
+      return c.json({ rule: await promoteChain(deps, id, target, { acknowledgedWriteTools: gate.required }) });
+    } catch (error) {
+      return c.json({ error: messageOf(error) }, 400);
+    }
+  });
+
+  app.post("/api/tasks/:id/chain/compose", async (c) => {
+    if (!getTask(deps.db, c.req.param("id"))) return c.json({ error: "unknown task" }, 404);
+    const input = await readJson<{ steps?: { typeId?: string; brief?: string }[]; closing?: string }>(c);
+    if (!Array.isArray(input?.steps) || input.steps.length === 0) {
+      return c.json({ error: "steps is required" }, 400);
+    }
+    if (input.closing !== undefined && input.closing !== "human" && input.closing !== "ai") {
+      return c.json({ error: "closing must be human or ai" }, 400);
+    }
+    const names = new Map(chainTypeInfo(deps).map((t) => [t.id, t.name]));
+    const steps: { typeId: string; typeName: string; brief?: string }[] = [];
+    for (const step of input.steps) {
+      const typeName = step?.typeId ? names.get(step.typeId) : undefined;
+      if (!step?.typeId || !typeName) return c.json({ error: `unknown task type "${step?.typeId ?? ""}"` }, 400);
+      steps.push({
+        typeId: step.typeId,
+        typeName,
+        ...(step.brief?.trim() ? { brief: step.brief.trim() } : {}),
+      });
+    }
+    const definition = buildChainDefinition(steps, input.closing ?? "human");
+    try {
+      assertChainValid(deps, definition, null);
+    } catch (error) {
+      return c.json({ error: messageOf(error) }, 400);
+    }
+    return c.json({ definition });
+  });
+
+  app.post("/api/chains/draft", async (c) => {
+    const input = await readJson<{ title?: string; description?: string }>(c);
+    if (!input?.title?.trim() || !input.description?.trim()) {
+      return c.json({ error: "title and description are required" }, 400);
+    }
+    try {
+      return c.json({ definition: await draftChainRule(deps, { title: input.title, description: input.description }) });
+    } catch (error) {
+      return c.json({ error: messageOf(error) }, 502);
+    }
+  });
+
+  app.post("/api/chains", async (c) => {
+    const input = await readJson<{
+      title?: string;
+      body?: string;
+      definition?: unknown;
+      save?: { kind?: string; name?: string; description?: string };
+    }>(c);
+    if (!input?.title?.trim()) return c.json({ error: "title is required" }, 400);
+    const save = input.save;
+    let target: Parameters<typeof startChain>[1]["save"];
+    if (save?.kind === "one_off") target = { kind: "one_off" };
+    else if (save?.kind === "type" && save.name?.trim() && save.description?.trim()) {
+      target = { kind: "type", name: save.name.trim(), description: save.description.trim() };
+    } else {
+      return c.json({ error: "save must be { kind: 'one_off' } or { kind: 'type', name, description }" }, 400);
+    }
+    const checked = checkDefinition(input.definition, null);
+    if ("error" in checked) return c.json({ error: checked.error }, 400);
+    const gate = await writeToolGate(c, checked.definition);
+    if ("response" in gate) return gate.response;
+    try {
+      const task = await startChain(
+        deps,
+        { title: input.title, body: input.body ?? "", definition: checked.definition, save: target },
+        { acknowledgedWriteTools: gate.required },
+      );
+      return c.json({ task }, 201);
+    } catch (error) {
+      return c.json({ error: messageOf(error) }, 400);
     }
   });
 

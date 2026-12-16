@@ -279,3 +279,48 @@ test("BUILDER_SYSTEM teaches the wait step", () => {
   expect(BUILDER_SYSTEM).toContain('"type": "wait"');
   expect(BUILDER_SYSTEM).toContain("every wait must end");
 });
+
+const spawnReply = (taskType: string) =>
+  JSON.stringify({
+    steps: [
+      { id: "c1", type: "spawn", output: "quote", taskType },
+      { id: "end", type: "assign", to: "human" },
+    ],
+  });
+
+test("BUILDER_SYSTEM documents spawn", async () => {
+  const { BUILDER_SYSTEM } = await import("../../src/rule/builder");
+  expect(BUILDER_SYSTEM).toContain("spawn");
+  expect(BUILDER_SYSTEM).toContain("{{chain.<output>.note}}");
+});
+
+test("a spawn of a known runnable type passes, and the catalogue is in the prompt", async () => {
+  const provider = scripted([spawnReply("t-quote")]);
+  const chainTypes = [{ id: "t-quote", name: "Quote request", hasActiveRule: true }];
+  const def = await buildRule(provider, { type, description: "d", tools: [], models, chainTypes });
+  expect(def.steps[0]?.type).toBe("spawn");
+  expect(provider.prompts[0]).toContain("Quote request");
+  expect(provider.prompts[0]).toContain("t-quote");
+});
+
+test("a spawn of an unknown type is retried with the type named in the feedback", async () => {
+  const provider = scripted([spawnReply("t-ghost"), spawnReply("t-quote")]);
+  const chainTypes = [{ id: "t-quote", name: "Quote request", hasActiveRule: true }];
+  const def = await buildRule(provider, { type, description: "d", tools: [], models, chainTypes });
+  expect(provider.prompts).toHaveLength(2);
+  expect(provider.prompts[1]).toContain("t-ghost");
+  expect(def.steps[0]).toMatchObject({ taskType: "t-quote" });
+});
+
+test("a spawn of a rule-less type is retried, naming the type", async () => {
+  const provider = scripted([spawnReply("t-quote"), spawnReply("t-quote")]);
+  const chainTypes = [{ id: "t-quote", name: "Quote request", hasActiveRule: false }];
+  await expect(buildRule(provider, { type, description: "d", tools: [], models, chainTypes })).rejects.toThrow(
+    /Quote request/,
+  );
+});
+
+test("validateReferences without chainTypes does not check spawns", () => {
+  const def = RuleDefinitionSchema.parse(JSON.parse(spawnReply("t-ghost")));
+  expect(validateReferences(def, [], models)).toEqual([]);
+});

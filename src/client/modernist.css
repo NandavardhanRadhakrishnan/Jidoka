@@ -621,3 +621,28 @@ textarea.input { min-height: 90px; resize: vertical; }
 @media (max-width: 900px) {
   .people-screen { grid-template-columns: 1fr; }
 }
+
+/* Task chains: progress on a waiting parent, tag on a child, reason on a stopped chain. */
+.chain-progress { display: flex; gap: 2px; height: 4px; }
+.chain-progress .seg { flex: 1; background: var(--color-neutral-100); }
+.chain-progress .seg.done { background: var(--color-neutral-800); }
+.chain-progress .seg.current { background: var(--color-accent); }
+.chain-tag { align-self: flex-start; cursor: pointer; border: 0; font-family: inherit; }
+.chain-stop-reason { font-size: 11px; color: var(--color-neutral-700); overflow-wrap: anywhere; }
+
+/* Task chains: the detail drawer's vertical stepper. */
+.chain-stepper { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.chain-step { display: flex; gap: 10px; padding-bottom: 12px; position: relative; }
+.chain-step:not(:last-child)::before { content: ""; position: absolute; left: 10px; top: 22px; bottom: 0; width: 2px; background: var(--color-divider); }
+.chain-step-dot { flex: none; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 11px; border: 2px solid var(--color-neutral-500); color: var(--color-neutral-700); background: var(--color-bg); }
+.chain-step-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.chain-step-name, .chain-step-link { font-family: var(--font-heading); font-weight: 800; font-size: 13px; }
+.chain-step-link { text-align: left; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-decoration: underline; }
+.chain-step-link:hover { color: var(--color-accent); }
+.chain-step-status { font-size: 10.5px; color: var(--color-neutral-700); letter-spacing: 0.05em; }
+.chain-step-done .chain-step-dot { background: var(--color-neutral-800); border-color: var(--color-neutral-800); color: var(--color-bg); }
+.chain-step-current .chain-step-dot { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-bg); }
+.chain-step-stopped .chain-step-dot { border-color: var(--color-accent-800); color: var(--color-accent-800); background: var(--color-accent-100); }
+.chain-step-stopped .chain-step-status { color: var(--color-accent-800); }
+.chain-step-skipped .chain-step-name, .chain-step-skipped .chain-step-link { text-decoration: line-through; color: var(--color-neutral-600); }
+.chain-step-pending .chain-step-name { color: var(--color-neutral-700); font-weight: 500; }

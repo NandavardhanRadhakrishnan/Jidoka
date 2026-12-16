@@ -8,6 +8,7 @@ export const LANE_OF: Record<TaskState, LaneKey> = {
   needs_onboarding: "needs",
   needs_dedup_confirmation: "needs",
   assigned_human: "needs",
+  chain_stopped: "needs",
   ingested: "running",
   processing: "running",
   assigned_ai: "running",
@@ -39,6 +40,7 @@ export const STATE_LABEL: Record<TaskState, string> = {
   assigned_ai: "assigned to AI",
   assigned_human: "assigned to human",
   waiting: "waiting",
+  chain_stopped: "chain stopped",
   done: "done",
   failed: "failed",
   dismissed: "not relevant",
@@ -135,4 +137,49 @@ export function readContextWait(context: Record<string, unknown>): ContextWait |
  *  prepared before a wait stays editable and sendable during it. */
 export function showsHandoff<T>(state: TaskState, targets: T[] | null): targets is T[] {
   return (state === "assigned_human" || state === "waiting") && targets !== null && targets.length > 0;
+}
+
+export interface ChainProgress {
+  index: number;
+  total: number;
+  childTaskId: string;
+}
+
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Where a waiting chain parent is: `context.wait.chain`; null when absent or malformed. */
+export function readChainProgress(context: Record<string, unknown>): ChainProgress | null {
+  const wait = context.wait;
+  if (typeof wait !== "object" || wait === null) return null;
+  const c = (wait as Record<string, unknown>).chain;
+  if (typeof c !== "object" || c === null) return null;
+  const { index, total, childTaskId } = c as Record<string, unknown>;
+  if (!isNum(index) || !isNum(total) || typeof childTaskId !== "string") return null;
+  return { index, total, childTaskId };
+}
+
+export interface ChainStop {
+  stepId: string;
+  index: number;
+  total: number;
+  title: string;
+  reason: string;
+}
+
+/** Why a chain stopped: `context.chainStop`; null when absent or malformed. */
+export function readChainStop(context: Record<string, unknown>): ChainStop | null {
+  const raw = context.chainStop;
+  if (typeof raw !== "object" || raw === null) return null;
+  const { stepId, index, total, title, reason } = raw as Record<string, unknown>;
+  if (typeof stepId !== "string" || !isNum(index) || !isNum(total) || typeof title !== "string" || typeof reason !== "string") return null;
+  return { stepId, index, total, title, reason };
+}
+
+/** "part of <parent title> · step i of n" for a chain child whose parent is on the board. */
+export function chainTag(task: Task, tasks: Task[]): { label: string; parentId: string } | null {
+  if (!task.parentId) return null;
+  const parent = tasks.find((t) => t.id === task.parentId);
+  if (!parent) return null;
+  const step = task.chainStep ? ` · step ${task.chainStep.index} of ${task.chainStep.total}` : "";
+  return { label: `part of ${parent.title}${step}`, parentId: parent.id };
 }

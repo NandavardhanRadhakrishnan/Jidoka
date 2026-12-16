@@ -23,7 +23,15 @@ export type AuditKind =
   | "handoff_send_failed"
   | "wait_started"
   | "wait_resumed"
-  | "wait_cancelled";
+  | "wait_cancelled"
+  | "chain_started"
+  | "chain_step_started"
+  | "chain_step_done"
+  | "chain_step_stopped"
+  | "chain_step_retried"
+  | "chain_step_skipped"
+  | "chain_abandoned"
+  | "chain_promoted";
 
 /** Who acted: automatic pipeline work, an AI worker finishing a task, or a person. */
 export type AuditActor = "system" | "ai" | "human";

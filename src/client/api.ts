@@ -22,10 +22,13 @@ export type TestPollResult = { items: TestPollItem[]; failures: PreviewFailure[]
 /** A non-2xx response; `status` lets callers tell a 404 from other failures. */
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** The parsed response body, for callers that need more than the message (e.g. `required`). */
+  body?: unknown;
+  constructor(message: string, status: number, body?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -117,7 +120,7 @@ async function json<T>(input: string, init?: RequestInit): Promise<T> {
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
   const body = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new ApiError(body.error ?? `request failed: ${response.status}`, response.status);
+  if (!response.ok) throw new ApiError(body.error ?? `request failed: ${response.status}`, response.status, body);
   return body;
 }
 
@@ -128,6 +131,42 @@ export interface WaitInfo {
   wakeAt: string | null;
   endsOn: ("reply" | "human")[];
   startedAt: string;
+}
+
+/** One step of a chain, as `GET /api/tasks/:id/chain` reports it. */
+export interface ChainStepView {
+  stepId: string;
+  index: number;
+  taskType: string;
+  taskTypeName: string;
+  status: "done" | "current" | "stopped" | "pending" | "skipped";
+  childTaskId: string | null;
+  attempts: number;
+}
+
+export interface ChainView {
+  steps: ChainStepView[];
+  stop: { stepId: string; reason: string } | null;
+  kind: "type" | "one_off" | null;
+  children: Task[];
+}
+
+/** Where to keep a chain started from `startChain`. */
+export type ChainSave = { kind: "one_off" } | { kind: "type"; name: string; description: string };
+
+export type ChainSkipResult = { task: Task } | { warn: true; message: string };
+
+/** Skip answers 409 `{warn:true}` until confirmed; that is a result, not an error. */
+async function postSkip(taskId: string, confirm: boolean): Promise<ChainSkipResult> {
+  const response = await fetch(`/api/tasks/${taskId}/chain/skip`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(confirm ? { confirm: true } : {}),
+  });
+  const body = (await response.json()) as { task?: Task; error?: string; warn?: boolean };
+  if (response.ok && body.task) return { task: body.task };
+  if (response.status === 409 && body.warn) return { warn: true, message: body.error ?? "A later step needs this step's result." };
+  throw new ApiError(body.error ?? `request failed: ${response.status}`, response.status);
 }
 
 export const api = {
@@ -375,4 +414,48 @@ export const api = {
     json<{ participants: ResolvedParticipant[] }>(`/api/tasks/${taskId}/participants/${participantId}`, {
       method: "DELETE",
     }).then((r) => r.participants),
+  getChain: (taskId: string) => json<ChainView>(`/api/tasks/${taskId}/chain`),
+  chainRetry: (taskId: string) =>
+    json<{ task: Task }>(`/api/tasks/${taskId}/chain/retry`, { method: "POST" }).then((r) => r.task),
+  /** Resolves `{warn:true,message}` (not an error) when a later step needs this one's result and `confirm` is not set. */
+  chainSkip: (taskId: string, confirm?: boolean) => postSkip(taskId, confirm === true),
+  chainAbandon: (taskId: string) =>
+    json<{ task: Task }>(`/api/tasks/${taskId}/chain/abandon`, { method: "POST" }).then((r) => r.task),
+  dismissChainProposal: (taskId: string) =>
+    json<{ task: Task }>(`/api/tasks/${taskId}/chain/dismiss-proposal`, { method: "POST" }).then((r) => r.task),
+  saveOneOff: (taskId: string, definition: RuleDefinition, acknowledgedWriteTools?: string[]) =>
+    json<{ task: Task }>(`/api/tasks/${taskId}/chain/one-off`, {
+      method: "POST",
+      body: JSON.stringify({ definition, ...(acknowledgedWriteTools ? { acknowledgedWriteTools } : {}) }),
+    }).then((r) => r.task),
+  promoteChain: (
+    taskId: string,
+    target: { typeId: string } | { name: string; description: string },
+    acknowledgedWriteTools?: string[],
+  ) =>
+    json<{ rule: Rule }>(`/api/tasks/${taskId}/chain/promote`, {
+      method: "POST",
+      body: JSON.stringify({ ...target, ...(acknowledgedWriteTools ? { acknowledgedWriteTools } : {}) }),
+    }).then((r) => r.rule),
+  composeChain: (
+    taskId: string,
+    input: { steps: { typeId: string; brief?: string }[]; closing?: "human" | "ai" },
+  ) =>
+    json<{ definition: RuleDefinition }>(`/api/tasks/${taskId}/chain/compose`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }).then((r) => r.definition),
+  draftChain: (input: { title: string; description: string }) =>
+    json<{ definition: RuleDefinition }>("/api/chains/draft", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }).then((r) => r.definition),
+  startChain: (input: {
+    title: string;
+    body?: string;
+    definition: RuleDefinition;
+    save: ChainSave;
+    acknowledgedWriteTools?: string[];
+  }) =>
+    json<{ task: Task }>("/api/chains", { method: "POST", body: JSON.stringify(input) }).then((r) => r.task),
 };

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { NewTask, Task, TaskPatch } from "../domain/task";
+import type { ChainStep, NewTask, Task, TaskPatch } from "../domain/task";
 import { recordAudit } from "./audit";
 
 interface Row {
@@ -18,6 +18,9 @@ interface Row {
   priority: string;
   dedup_candidate_id: string | null;
   context: string;
+  parent_id: string | null;
+  chain_step: string | null;
+  chain_rule_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -41,6 +44,9 @@ function toTask(row: Row): Task {
     priority: row.priority as Task["priority"],
     dedupCandidateId: row.dedup_candidate_id,
     context: JSON.parse(row.context) as Record<string, unknown>,
+    parentId: row.parent_id,
+    chainStep: row.chain_step ? (JSON.parse(row.chain_step) as ChainStep) : null,
+    chainRuleId: row.chain_rule_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -51,8 +57,9 @@ export function insertTask(db: Database, input: NewTask): Task {
   const id = crypto.randomUUID();
   db.query(
     `INSERT INTO tasks (id, source_id, external_id, url, title, body, metadata,
-                        type_id, type_candidates, state, assignee, context, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'ingested', NULL, ?, ?, ?)`,
+                        type_id, type_candidates, state, assignee, context, parent_id, chain_step,
+                        created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.sourceId,
@@ -61,7 +68,11 @@ export function insertTask(db: Database, input: NewTask): Task {
     input.title,
     input.body,
     JSON.stringify(input.metadata ?? {}),
-    "{}",
+    input.typeId ?? null,
+    input.state ?? "ingested",
+    JSON.stringify(input.context ?? {}),
+    input.parentId ?? null,
+    input.chainStep ? JSON.stringify(input.chainStep) : null,
     now,
     now,
   );
@@ -106,7 +117,7 @@ export function updateTask(db: Database, id: string, patch: TaskPatch): Task {
   db.query(
     `UPDATE tasks SET state = ?, type_id = ?, type_candidates = ?, assignee = ?,
                       deadline = ?, priority = ?, dedup_candidate_id = ?, context = ?,
-                      title = ?, body = ?, url = ?, metadata = ?, updated_at = ? WHERE id = ?`,
+                      title = ?, body = ?, url = ?, metadata = ?, chain_rule_id = ?, updated_at = ? WHERE id = ?`,
   ).run(
     next.state,
     next.typeId,
@@ -120,6 +131,7 @@ export function updateTask(db: Database, id: string, patch: TaskPatch): Task {
     next.body,
     next.url,
     JSON.stringify(next.metadata),
+    next.chainRuleId,
     next.updatedAt,
     id,
   );
@@ -135,6 +147,13 @@ export function updateTask(db: Database, id: string, patch: TaskPatch): Task {
     });
   }
   return next;
+}
+
+export function listChildren(db: Database, parentId: string): Task[] {
+  const rows = db
+    .query("SELECT * FROM tasks WHERE parent_id = ? ORDER BY created_at, rowid")
+    .all(parentId) as Row[];
+  return rows.map(toTask);
 }
 
 export function deleteTask(db: Database, id: string): void {

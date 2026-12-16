@@ -140,6 +140,17 @@ const WaitStep = z.object({
   note: z.string().optional(),
 });
 
+/** Spawns a child task of another type; the chain runner waits on it. */
+const SpawnStep = z.object({
+  id: z.string(),
+  type: z.literal("spawn"),
+  output: z.string(),
+  taskType: z.string(),
+  title: z.string().optional(),
+  brief: z.string().optional(),
+  pass: z.array(z.string()).optional(),
+});
+
 export type RuleStep =
   | z.infer<typeof AiStep>
   | z.infer<typeof AgentStep>
@@ -147,6 +158,7 @@ export type RuleStep =
   | z.infer<typeof AssignStep>
   | z.infer<typeof CallRuleStep>
   | z.infer<typeof WaitStep>
+  | z.infer<typeof SpawnStep>
   | { id: string; type: "branch"; on: string; cases: Record<string, RuleStep[]>; default?: RuleStep[] };
 
 export const RuleStepSchema: z.ZodType<RuleStep> = z.lazy(() =>
@@ -157,6 +169,7 @@ export const RuleStepSchema: z.ZodType<RuleStep> = z.lazy(() =>
     AssignStep,
     CallRuleStep,
     WaitStep,
+    SpawnStep,
     z.object({
       id: z.string(),
       type: z.literal("branch"),
@@ -175,7 +188,9 @@ export type RuleDefinition = z.infer<typeof RuleDefinitionSchema>;
 
 export interface Rule {
   id: string;
-  typeId: string;
+  /** Null for a one-off rule owned by a single task. */
+  typeId: string | null;
+  ownerTaskId: string | null;
   version: number;
   status: RuleStatus;
   definition: RuleDefinition;
@@ -183,6 +198,7 @@ export interface Rule {
 }
 
 export interface NewRule {
-  typeId: string;
+  typeId: string | null;
+  ownerTaskId?: string | null;
   definition: RuleDefinition;
 }

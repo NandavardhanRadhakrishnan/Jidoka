@@ -1,6 +1,8 @@
 export interface TemplateScope {
   task: Record<string, unknown>;
   context: Record<string, unknown>;
+  /** Earlier chain steps' results, so `{{chain.<output>.note}}` works as well as `{{context.chain.…}}`. */
+  chain?: Record<string, unknown>;
 }
 
 function lookup(scope: TemplateScope, path: string): unknown {

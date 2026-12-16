@@ -7,6 +7,7 @@ import {
   findTaskBySource,
   updateTask,
   deleteTask,
+  listChildren,
 } from "../../src/repo/tasks";
 import { listAudit } from "../../src/repo/audit";
 
@@ -179,4 +180,28 @@ test("updateTask patches the url", () => {
   expect(getTask(db, task.id)?.url).toBe("https://example.test/newest");
   expect(updateTask(db, task.id, { url: null }).url).toBeNull();
   expect(getTask(db, task.id)?.url).toBeNull();
+});
+
+test("insertTask honors chain fields and listChildren returns only that parent's children", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const p = insertTask(db, { sourceId: "s", externalId: "p", title: "p", body: "" });
+  const other = insertTask(db, { sourceId: "s", externalId: "o", title: "o", body: "" });
+  const step = { stepId: "a", index: 0, total: 2, attempt: 1, needsResult: true };
+  const c1 = insertTask(db, {
+    sourceId: "chain", externalId: "c1", title: "c1", body: "", parentId: p.id, chainStep: step,
+    typeId: "ty", context: { k: 1 }, state: "processing",
+  });
+  insertTask(db, { sourceId: "chain", externalId: "c2", title: "c2", body: "", parentId: other.id });
+  expect(c1.parentId).toBe(p.id);
+  expect(c1.chainStep).toEqual(step);
+  expect(c1.typeId).toBe("ty");
+  expect(c1.context).toEqual({ k: 1 });
+  expect(c1.state).toBe("processing");
+  expect(p.parentId).toBeNull();
+  expect(p.chainStep).toBeNull();
+  expect(listChildren(db, p.id).map((t) => t.id)).toEqual([c1.id]);
+  const patched = updateTask(db, p.id, { chainRuleId: "r1" });
+  expect(getTask(db, p.id)?.chainRuleId).toBe("r1");
+  expect(patched.chainRuleId).toBe("r1");
 });

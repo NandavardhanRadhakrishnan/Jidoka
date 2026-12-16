@@ -231,6 +231,7 @@ export function App() {
               onOnboard={(t) => setOnboardingTaskId(t.id)}
               onConfirmType={confirmType}
               onResolveDuplicate={resolveDuplicate}
+              onChanged={refresh}
               settledFrom={settledFrom}
               settledTo={settledTo}
               searchQuery={searchQuery}
@@ -249,10 +250,12 @@ export function App() {
 
       {selectedTask && !showingOnboarding && (
         <TaskDetail
+          key={selectedTask.id}
           task={selectedTask}
           allTasks={tasks}
           onChanged={refresh}
           onClose={() => openTask(null)}
+          onOpenTask={(id) => openTask(id)}
           onMarkDuplicate={(ofTaskId) => markDuplicate(selectedTask.id, ofTaskId)}
         />
       )}

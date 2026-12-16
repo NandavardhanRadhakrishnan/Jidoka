@@ -11,10 +11,20 @@ export type TaskState =
   | "waiting"
   | "done"
   | "failed"
+  /** A chain step failed and the parent is waiting on a human to retry, skip or abandon. */
+  | "chain_stopped"
   /** Triage judged the item doesn't need the connected user at all. */
   | "dismissed";
 
 export type Assignee = "ai" | "human";
+
+export interface ChainStep {
+  stepId: string;
+  index: number;
+  total: number;
+  attempt: number;
+  needsResult: boolean;
+}
 
 export interface Task {
   id: string;
@@ -35,6 +45,11 @@ export interface Task {
   /** Set while state is needs_dedup_confirmation: the task this might duplicate. */
   dedupCandidateId: string | null;
   context: Record<string, unknown>;
+  /** The task whose chain spawned this one. */
+  parentId: string | null;
+  chainStep: ChainStep | null;
+  /** The one-off rule a parent task runs as its chain, if any. */
+  chainRuleId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +61,11 @@ export interface NewTask {
   title: string;
   body: string;
   metadata?: Record<string, unknown>;
+  typeId?: string | null;
+  parentId?: string | null;
+  chainStep?: ChainStep | null;
+  context?: Record<string, unknown>;
+  state?: TaskState;
 }
 
 export interface TaskPatch {
@@ -57,6 +77,7 @@ export interface TaskPatch {
   priority?: Priority;
   dedupCandidateId?: string | null;
   context?: Record<string, unknown>;
+  chainRuleId?: string | null;
   /** A reopened task's source content, refreshed from the latest poll. */
   title?: string;
   body?: string;

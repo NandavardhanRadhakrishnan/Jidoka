@@ -18,6 +18,9 @@ function task(id: string, state: TaskState, createdAt = "2026-01-01T00:00:00.000
     deadline: null,
     priority: "normal",
     dedupCandidateId: null,
+    parentId: null,
+    chainStep: null,
+    chainRuleId: null,
     context: {},
     createdAt,
     updatedAt: createdAt,
@@ -37,6 +40,8 @@ test("every task state maps to exactly one of the three lanes", () => {
     "waiting",
     "done",
     "failed",
+    "dismissed",
+    "chain_stopped",
   ];
   for (const state of states) {
     expect(["needs", "running", "waiting", "settled"]).toContain(LANE_OF[state]);
@@ -190,5 +195,39 @@ describe("showsHandoff", () => {
     for (const state of ["processing", "assigned_ai", "done", "failed", "ingested"] as TaskState[]) {
       expect(showsHandoff(state, draft)).toBe(false);
     }
+  });
+});
+
+import { readChainProgress, readChainStop, chainTag } from "../../src/client/columns";
+
+describe("chain helpers", () => {
+  test("chain_stopped is a needs-you state with its own label", () => {
+    expect(LANE_OF.chain_stopped).toBe("needs");
+    expect(STATE_LABEL.chain_stopped).toBe("chain stopped");
+  });
+
+  test("readChainProgress reads context.wait.chain, null when absent or malformed", () => {
+    const wait = { who: "x", chain: { index: 2, total: 3, childTaskId: "c1", stepId: "s2" } };
+    expect(readChainProgress({ wait })).toEqual({ index: 2, total: 3, childTaskId: "c1" });
+    expect(readChainProgress({})).toBeNull();
+    expect(readChainProgress({ wait: { who: "x" } })).toBeNull();
+    expect(readChainProgress({ wait: { chain: { index: "2", total: 3, childTaskId: "c" } } })).toBeNull();
+    expect(readChainProgress({ wait: { chain: { index: 2, total: 3 } } })).toBeNull();
+  });
+
+  test("readChainStop reads context.chainStop, null when malformed", () => {
+    const chainStop = { stepId: "s2", index: 2, total: 3, title: "Draft", reason: "boom" };
+    expect(readChainStop({ chainStop })).toEqual(chainStop);
+    expect(readChainStop({})).toBeNull();
+    expect(readChainStop({ chainStop: { ...chainStop, index: "2" } })).toBeNull();
+    expect(readChainStop({ chainStop: "x" })).toBeNull();
+  });
+
+  test("chainTag labels a child with its parent, null when the parent is missing", () => {
+    const parent = { ...task("p", "waiting"), title: "Onboard Acme" };
+    const child = { ...task("c", "processing"), parentId: "p", chainStep: { stepId: "s", index: 2, total: 3, attempt: 1, needsResult: false } };
+    expect(chainTag(child, [parent, child])).toEqual({ label: "part of Onboard Acme · step 2 of 3", parentId: "p" });
+    expect(chainTag(child, [child])).toBeNull();
+    expect(chainTag(parent, [parent, child])).toBeNull();
   });
 });

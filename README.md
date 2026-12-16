@@ -109,6 +109,15 @@ come. Waits are stored in the database, so they survive a restart, and waits tha
 came due while Jidoka was down wake at the next start. A waiting task runs the rule
 version it started on, not one activated since.
 
+## Task chains: the `spawn` step
+
+A `spawn` step creates a child task of an existing type, runs that type's own rule on it,
+and parks the parent (in the same Waiting lane) until the child finishes. Spawns run one
+after another, and later steps can use what an earlier child left, for example
+`{{chain.quote.note}}`. A chain can be saved as a type's rule or run once on a task.
+The runnable example is `tests/rule/chain.fixture.ts` (quote, contract, invoice).
+
+
 ## Credentials and signing in
 
 Four ways to authenticate, checked in this order:

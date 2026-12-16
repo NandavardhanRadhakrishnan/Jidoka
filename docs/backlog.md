@@ -47,12 +47,14 @@ Per-type counts (done, failed, reassigned, reopened, share handled by AI vs a hu
 
 Human overrides, reassignments and reopens aren't fed back anywhere. Decide what counts as a signal and whether it updates hints, triage examples, or prompts a rule regeneration.
 
-### 8. Task decomposition — decision needed
+### 8. Task decomposition — decision needed (entry point (c) built as task chains)
 
 Break one big task into several smaller ones. Three entry points, undecided:
 - (a) offer "break into smaller tasks" as an alternative to skipping onboarding;
 - (b) a standalone chat box where you describe how to split;
 - (c) a rule step that creates child tasks with their own assignees and states — the shape real playbooks use (employee onboarding spawns IT, facilities and payroll tasks; procurement runs legal, finance and security approvals in parallel). `call_rule` is synchronous and creates no tasks today.
+
+Built 2026-12-16 as task chains: spec `docs/superpowers/specs/2026-12-16-task-chains-design.md`. A `spawn` step creates a child of an existing type and parks the parent on it, one step at a time, reusing the `wait` machinery. Deferred (spec non-goals): parallel fan-out (the procurement approvals shape), rollback when a chain is abandoned, editing a running chain, copying files from child to parent. Entry points (a) and (b) are still undecided.
 
 ### 9. First-run setup — M
 
@@ -66,6 +68,25 @@ Jidoka has no first-run flow. "Onboarding" in the code means *type* onboarding; 
 Source: the roster brainstorm (spec to follow under `docs/superpowers/specs/`).
 
 ## Small follow-ups — S
+
+- **Task chain polish** (from the final reviews; none corrupts data):
+  - Skipping or abandoning a chain has no confirm step beyond `window.confirm`, and a skip that returns a warning shows nothing.
+  - Saving a chain as a type: retrying after a write-tool acknowledgement error creates extra rule versions, and the typed description is ignored when clicking *Use this chain*.
+  - A spawn inside a called rule can miss the required-note check; compose prompts interpolate the task text undelimited and uncapped.
+  - The chain editor does not hint when no steps are ticked, shows `(unknown type)` if the type list fails to load, and has no component tests.
+- **Task chains: deferred** (from the whole-branch review, after the fix wave):
+  - M3: after Abandon, a later reply on the thread can re-run the chain (a dismissed task is re-triaged on change).
+  - M6: the chain stepper shows the active rule version, not the pinned one (and its `kind` for a one-off whose type also has a chain).
+  - M8: merging or deleting a type does not follow or validate `spawn.taskType` references in other types' rules.
+  - M9: progress `total` counts spawn steps in every branch case, not just the path taken.
+  - A follow-up reply on a DONE chain parent re-runs every step as new attempts (product decision needed).
+  - A child stuck in `processing`/`assigned_ai` after a crash strands its parent; there is no startup recovery.
+  - A one-off chain parent with no type drops source changes (the reopen flow needs a type).
+  - Skip awaits the resumed run, so a long agent step holds the HTTP request open.
+  - Chain confirms (Skip warning, Abandon) use `window.confirm`; replace when the client moves to Tauri.
+  - The typed description is ignored by *Use this chain*.
+  - SpawnFields has no nested-output (`pass` of a sub-key) support yet.
+  - Redrafting a chain overwrites the person's edits without warning.
 
 - **Real overdue-invoice ledger source.** The dunning ladder is only a test fixture against a stub; the Xero/QuickBooks source and extension `config` storage (per-install thresholds like days overdue) are still unbuilt.
 - **Waiting-state edge cases** (from the final review of the `wait` step; none corrupts data, all are narrow):

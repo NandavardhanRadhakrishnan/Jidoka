@@ -9,6 +9,7 @@ import type { Hint } from "../domain/hint";
 import type { TaskType } from "../domain/taskType";
 import { TOOL_SEPARATOR } from "../mcp/names";
 import { parseDuration, parseOffset } from "./duration";
+import { validateChain, type ChainTypeInfo } from "./chain";
 
 export const BUILDER_SYSTEM = `You turn a plain-language description of how to handle a kind of task into a rule definition.
 
@@ -24,6 +25,8 @@ Step shapes:
 - { "id": "s4", "type": "assign", "to": "ai" | "human", "note": "<optional note>", "open": [ ...handoff targets ] }
 - { "id": "s5", "type": "wait", "who": "<who or what is waited on>", "until": { "after": "3d" } | { "deadlineOffset": "+31d" }, "endsOn": ["reply" | "human"], "note": "<optional>", "output": "<context key>" }
   A wait parks the task until the timer in "until" fires ("after" is elapsed time, "deadlineOffset" is relative to the task's deadline, e.g. "+31d" or "-2d"), a reply arrives (if "endsOn" has "reply"), or a person marks it done (if "endsOn" has "human"). The outcome lands in the output key as replied, done or timed_out; branch on it.
+- { "id": "s6", "type": "spawn", "taskType": "<task type id from the chain catalogue>", "title": "<optional title for the child task, may use templates>", "brief": "<optional instructions for the child, may use templates>", "pass": ["<earlier spawn output>", ...], "output": "<context key>" }
+  A spawn creates a child task of an existing task type, runs that type's own rule on it, and parks this task until the child finishes. Spawns run one after another. "title" and "brief" may use {{task.title}}, {{task.body}}, {{context.<key>}} and {{chain.<output>.note}}, the note the child of an earlier spawn left when it finished (<output> is that spawn's "output" key). "pass" lists earlier spawn outputs whose results are handed to the child. The spawn's own output key holds "done" or "skipped" once the child ends; branch on a spawn's output: done or skipped.
 
 Handoff targets (only on an assign to "human") are what the person should have in
 front of them when they pick the task up:
@@ -42,6 +45,8 @@ Rules:
 - Step ids are unique within the rule.
 - A wait is a mid-flow step, never the last step: after it, branch on its output key (values replied, done, timed_out) and assign in every branch. In short, every wait must end: give it "until", or "human" in "endsOn". Each wait needs its own output key.
 - Worked example, a payment-chase ladder: wait { "deadlineOffset": "+31d", "endsOn": ["reply"] }, then send or draft the chase (an mcp_tool step, or an assign draft with "send"), then wait { "deadlineOffset": "+61d", "endsOn": ["reply"] }, then branch on that wait's output (replied, timed_out), assigning to a human in every branch.
+- Spawn: prefer existing types over inventing steps. Only spawn task types from the chain catalogue that have an active rule, by their exact id; if no existing type does the job, do the work in an ai, agent or mcp_tool step instead. Each spawn needs its own unique output key, and a rule with spawns must still end on an assign step in every branch.
+- Worked example, quote to contract to invoice: spawn { "id": "c1", "taskType": "<Quote id>", "output": "quote" }, then spawn { "id": "c2", "taskType": "<Contract id>", "brief": "Draw up a contract from this quote: {{chain.quote.note}}", "pass": ["quote"], "output": "contract" }, then spawn { "id": "c3", "taskType": "<Invoice id>", "brief": "Invoice per the contract: {{chain.contract.note}}", "output": "invoice" }, then branch on "invoice" (done, skipped) and assign in every branch.
 - Every rule ends on an assign step in every branch — a task must never finish unassigned.
 - Only use mcp_tool steps for tools listed as available; use the exact server and tool names given.
 - When a step branches on an AI classification, make the ai step's prompt state the exact allowed output values, and use those values as the branch case keys.
@@ -52,6 +57,8 @@ export interface BuildInput {
   description: string;
   tools: ToolSpec[];
   models: ModelOption[];
+  /** Task types a `spawn` step may name; their catalogue joins the prompt and spawns are validated against them. */
+  chainTypes?: ChainTypeInfo[];
   previousRule?: { definition: RuleDefinition; hints: Hint[] };
 }
 
@@ -69,6 +76,12 @@ function toolCatalog(tools: ToolSpec[]): string {
 
 function modelCatalogText(models: ModelOption[]): string {
   return models.map((m) => `- ${m.id} — ${m.blurb}`).join("\n");
+}
+
+function chainCatalog(types: ChainTypeInfo[]): string {
+  const usable = types.filter((t) => t.hasActiveRule);
+  if (!usable.length) return "(no task types have an active rule — do not use spawn steps)";
+  return usable.map((t) => `- id: ${t.id} | ${t.name}`).join("\n");
 }
 
 function hintStepLabel(definition: RuleDefinition, stepId: string): string {
@@ -109,7 +122,14 @@ Available MCP tools:
 ${toolCatalog(input.tools)}
 
 Available models (set "model" on every "ai" and "agent" step to the best-fit id below; omit only if truly indifferent):
-${modelCatalogText(input.models)}`;
+${modelCatalogText(input.models)}${
+    input.chainTypes
+      ? `
+
+Task types a spawn step may create (use the id as "taskType"):
+${chainCatalog(input.chainTypes)}`
+      : ""
+  }`;
 
   if (!input.previousRule) return base;
   return base + previousRuleSection(input);
@@ -123,7 +143,12 @@ function collectSteps(steps: RuleStep[]): RuleStep[] {
   );
 }
 
-export function validateReferences(definition: RuleDefinition, tools: ToolSpec[], models: ModelOption[]): string[] {
+export function validateReferences(
+  definition: RuleDefinition,
+  tools: ToolSpec[],
+  models: ModelOption[],
+  chainTypes?: ChainTypeInfo[],
+): string[] {
   const available = new Set(tools.map((t) => t.name));
   const availableModels = new Set(models.map((m) => m.id));
   const problems: string[] = [];
@@ -193,6 +218,8 @@ export function validateReferences(definition: RuleDefinition, tools: ToolSpec[]
     problems.push("the rule must end on an assign step in every branch");
   }
 
+  if (chainTypes) problems.push(...validateChain(definition, chainTypes));
+
   return problems;
 }
 
@@ -220,7 +247,7 @@ Fix it and reply with corrected JSON only.`;
       continue;
     }
 
-    const problems = validateReferences(parsed.data, input.tools, input.models);
+    const problems = validateReferences(parsed.data, input.tools, input.models, input.chainTypes);
     if (problems.length) {
       feedback = problems.join("; ");
       continue;
