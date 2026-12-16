@@ -1445,3 +1445,42 @@ test("draftChainRule builds with a synthetic type and the chain catalogue", asyn
   expect(prompts[0]).toContain("Onboard Dana");
   expect(prompts[0]).toContain("Order laptop");
 });
+
+// ---- Task 8 fix: a stale chainProposal never survives re-triage ----
+
+const staleProposal = { steps: [{ typeId: "gone1", reason: "x" }, { typeId: "gone2", reason: "y" }] };
+
+function holdingProposal(db: Db) {
+  const task = insertTask(db, sample);
+  return updateTask(db, task.id, { context: { chainProposal: staleProposal } });
+}
+
+test("re-triage into matched drops a stale chainProposal", async () => {
+  const db = freshDb();
+  const a = typeWithRule(db, "Order laptop");
+  const matched = JSON.stringify({ scores: [{ typeId: a.type.id, confidence: 0.95 }], proposal: null });
+  const { app } = harness(db, [matched]);
+  const result = await retriageTask(app, holdingProposal(db));
+  await settleBackgroundDrains();
+  expect(result.context.chainProposal).toBeUndefined();
+  expect(getTask(db, result.id)?.context.chainProposal).toBeUndefined();
+});
+
+test("re-triage into new_type without a fresh proposal drops the stale one", async () => {
+  const db = freshDb();
+  typeWithRule(db, "Order laptop");
+  const { app } = harness(db, [newTypeReply]);
+  const result = await retriageTask(app, holdingProposal(db));
+  expect(result.state).toBe("needs_onboarding");
+  expect(getTask(db, result.id)?.context.chainProposal).toBeUndefined();
+});
+
+test("re-triage into new_type with a fresh proposal replaces the old one", async () => {
+  const db = freshDb();
+  const a = typeWithRule(db, "Order laptop");
+  const b = typeWithRule(db, "Create account");
+  const fresh = { steps: [{ typeId: a.type.id, reason: "p" }, { typeId: b.type.id, reason: "q" }] };
+  const { app } = harness(db, [newTypeReply, JSON.stringify(fresh)]);
+  const result = await retriageTask(app, holdingProposal(db));
+  expect(getTask(db, result.id)?.context.chainProposal).toEqual(fresh);
+});

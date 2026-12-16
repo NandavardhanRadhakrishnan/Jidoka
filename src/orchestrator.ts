@@ -213,7 +213,9 @@ function auditTriage(deps: AppDeps, task: Task, result: TriageResult, extra: Rec
 
 async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResult): Promise<Task> {
   const { outcome, deadline } = result;
-  const context = withUrgency(carryPendingChange(deps, task.id, task.context), result.urgency);
+  // A proposal belongs to the triage that made it; only a fresh new_type one is kept.
+  const { chainProposal: _stale, ...carried } = carryPendingChange(deps, task.id, task.context);
+  const context = withUrgency(carried, result.urgency);
 
   if (outcome.kind === "not_relevant") {
     const dismissed = updateTask(deps.db, task.id, { state: "dismissed", typeCandidates: null, deadline, context });
