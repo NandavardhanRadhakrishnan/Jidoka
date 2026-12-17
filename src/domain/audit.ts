@@ -12,6 +12,7 @@ export type AuditKind =
   | "type_confirmed"
   | "onboarding_skipped"
   | "priority_set"
+  | "assignee_set"
   | "completed"
   | "reopened"
   | "merged"

@@ -7,7 +7,9 @@ import type { Rule } from "./domain/rule";
 import { resolvePriority, type Priority } from "./domain/priority";
 import { getTask, listTasks, updateTask, deleteTask, insertTask, listChildren } from "./repo/tasks";
 import { getItemRow, repointTask, rowForTaskKey } from "./repo/sourceItems";
-import { moveParticipants } from "./repo/participants";
+import { firstSourceAssigneePersonId, moveParticipants } from "./repo/participants";
+import { getPerson } from "./repo/roster";
+import { RosterNotFoundError } from "./domain/roster";
 import { listAudit, recordAudit } from "./repo/audit";
 import { getResolvedIdentity } from "./repo/extensions";
 import {
@@ -421,6 +423,34 @@ export async function runRuleForTask(
 }
 
 /**
+ * Who a human-assigned task is for: a person the source reports as the item's
+ * assignee wins; otherwise the rule's default, if that person is still on the
+ * roster; otherwise nobody in particular.
+ */
+function resolveAssigneePerson(deps: AppDeps, taskId: string, defaultPersonId: string | null): string | null {
+  const reported = firstSourceAssigneePersonId(deps.db, taskId);
+  if (reported) return reported;
+  return defaultPersonId && getPerson(deps.db, defaultPersonId) ? defaultPersonId : null;
+}
+
+/** Hand-reassigns a task waiting on a human to a roster person, or to nobody. */
+export function assignTaskToPerson(deps: AppDeps, taskId: string, personId: string | null): Task {
+  const task = getTask(deps.db, taskId);
+  if (!task) throw new Error(`assignTaskToPerson: unknown task ${taskId}`);
+  if (task.state !== "assigned_human") throw new Error("task is not assigned to a human");
+  if (personId !== null && !getPerson(deps.db, personId)) throw new RosterNotFoundError(`unknown person ${personId}`);
+  const updated = updateTask(deps.db, taskId, { assigneePersonId: personId });
+  recordAudit(deps.db, {
+    kind: "assignee_set",
+    actor: "human",
+    taskId,
+    typeId: task.typeId,
+    data: { from: task.assigneePersonId, to: personId },
+  });
+  return updated;
+}
+
+/**
  * The second half of every rule run, fresh or resumed: lands the task where
  * the result says, or in `failed` if the run threw. A run that stopped at a
  * `wait` is persisted as a `task_waits` row and the task parks in `waiting`;
@@ -519,6 +549,8 @@ async function settleRun(
         ...(result.handoff ? { handoff: result.handoff } : {}),
       },
       assignee: result.assignee,
+      assigneePersonId:
+        result.assignee === "human" ? resolveAssigneePerson(deps, task.id, result.assigneePersonId ?? null) : null,
       state: result.assignee === "ai" ? "assigned_ai" : "assigned_human",
     });
     recordAudit(deps.db, {
@@ -1763,6 +1795,7 @@ export async function onTaskChanged(deps: AppDeps, task: Task, newItems: SourceI
   const reopened = updateTask(deps.db, task.id, {
     state: "processing",
     assignee: null,
+    assigneePersonId: null,
     context: {
       ...restContext,
       isFollowUp: "true",
