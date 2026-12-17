@@ -1862,3 +1862,52 @@ test("assignTaskToPerson refuses other states and unknown people", () => {
   const human = updateTask(db, insertTask(db, { ...sample, externalId: "m2" }).id, { state: "assigned_human", assignee: "human" });
   expect(() => assignTaskToPerson(deps(db, []), human.id, "nope")).toThrow(RosterNotFoundError);
 });
+
+// --- named assignees: stale person (final review) ------------------------
+
+test("a run that parks the task in waiting clears a previously named person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const type = insertTaskType(db, { name: "Waits", description: "d" });
+  activateRule(
+    db,
+    insertRule(db, {
+      typeId: type.id,
+      definition: {
+        steps: [{ id: "w1", type: "wait", who: "customer", endsOn: ["human"], output: "w" }, { id: "s1", type: "assign", to: "human" }],
+      } as any,
+    }).id,
+  );
+  const task = updateTask(db, ingested(db, type.id).id, { assignee: "human", assigneePersonId: priya.id });
+  const result = await runRuleForTask(deps(db, []), task);
+  expect(result.state).toBe("waiting");
+  expect(result.assigneePersonId).toBeNull();
+  expect(getTask(db, task.id)?.assigneePersonId).toBeNull();
+});
+
+test("retriage that sends a named task to onboarding clears the person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const type = typeAssigning(db, { to: "human", person: priya.id });
+  const task = updateTask(db, ingested(db, type.id).id, { state: "assigned_human", assignee: "human", assigneePersonId: priya.id });
+  const app = deps(db, [
+    JSON.stringify({ scores: [], proposal: { name: "Something new", description: "d", rationale: "r" } }),
+  ]);
+  const result = await retriageTask(app, task);
+  expect(result.state).toBe("needs_onboarding");
+  expect(result.assigneePersonId).toBeNull();
+});
+
+test("skipOnboarding names the source's assignee, and never keeps a stale person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const sam = personWithIdentity(db, "Sam", "github:sam");
+  const stale = updateTask(db, insertTask(db, sample).id, { state: "needs_onboarding", assigneePersonId: priya.id });
+  const unnamed = await skipOnboarding(deps(db, []), stale.id);
+  expect(unnamed.assigneePersonId).toBeNull();
+
+  const reported = insertTask(db, { ...sample, externalId: "m2" });
+  upsertSourceParticipants(db, reported.id, [{ identity: "github:sam", role: "assignee" }]);
+  updateTask(db, reported.id, { state: "needs_onboarding" });
+  expect((await skipOnboarding(deps(db, []), reported.id)).assigneePersonId).toBe(sam.id);
+});

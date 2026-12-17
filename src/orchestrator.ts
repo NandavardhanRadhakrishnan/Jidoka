@@ -221,7 +221,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
   const context = withUrgency(carried, result.urgency);
 
   if (outcome.kind === "not_relevant") {
-    const dismissed = updateTask(deps.db, task.id, { state: "dismissed", typeCandidates: null, deadline, context });
+    const dismissed = updateTask(deps.db, task.id, { state: "dismissed", assigneePersonId: null, typeCandidates: null, deadline, context });
     auditTriage(deps, dismissed, result);
     onChildSettled(deps, dismissed);
     // A reply that came in during triage may be what makes it relevant.
@@ -231,6 +231,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
   if (outcome.kind === "ambiguous") {
     const waiting = updateTask(deps.db, task.id, {
       state: "needs_type_confirmation",
+      assigneePersonId: null,
       typeCandidates: outcome.candidateTypeIds,
       deadline,
       context,
@@ -248,6 +249,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
       description: outcome.proposal.description,
     });
     const proposed = updateTask(deps.db, task.id, {
+      assigneePersonId: null,
       typeId: type.id,
       typeCandidates: null,
       state: "needs_onboarding",
@@ -261,6 +263,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
 
   const matched = updateTask(deps.db, task.id, {
     typeId: outcome.typeId,
+    assigneePersonId: null,
     typeCandidates: null,
     deadline,
     context,
@@ -415,6 +418,7 @@ export async function runRuleForTask(
   const { chainProposal: _spent, ...ruleContext } = task.context;
   const running = updateTask(deps.db, task.id, {
     state: "processing",
+    assigneePersonId: null,
     context: { isFollowUp: "false", ...carryPendingChange(deps, task.id, ruleContext) },
   });
 
@@ -479,6 +483,7 @@ async function settleRun(
       const settled: Task = {
         ...task,
         assignee: suspension.assignee,
+        assigneePersonId: null,
         context: {
           ...carryPendingChange(deps, task.id, result.context),
           ruleLog: result.log,
@@ -519,6 +524,7 @@ async function settleRun(
           },
         },
         assignee: suspension.assignee,
+        assigneePersonId: null,
         state: "waiting",
       });
       insertWait(deps.db, { taskId: task.id, ruleId: active.id, suspended: suspension });
@@ -1905,7 +1911,11 @@ export async function skipOnboarding(deps: AppDeps, taskId: string): Promise<Tas
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`skipOnboarding: unknown task ${taskId}`);
   recordAudit(deps.db, { kind: "onboarding_skipped", actor: "human", taskId, typeId: task.typeId, data: {} });
-  const skipped = updateTask(deps.db, taskId, { state: "assigned_human", assignee: "human" });
+  const skipped = updateTask(deps.db, taskId, {
+    state: "assigned_human",
+    assignee: "human",
+    assigneePersonId: firstSourceAssigneePersonId(deps.db, taskId),
+  });
   return drainQuietly(deps, skipped);
 }
 
