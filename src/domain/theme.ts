@@ -90,7 +90,7 @@ export const ThemeSchema = z.object({
 });
 export type Theme = z.infer<typeof ThemeSchema>;
 
-const FORBIDDEN = /url\(|;|\{|\}|@import/i;
+const FORBIDDEN = /url\(|;|\{|\}|@import|<|\/\*/i;
 const FUNC = /^(rgb|rgba|hsl|hsla|oklch|oklab|color-mix|var|calc)\(.*\)$/i;
 const HEX = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const NUM = "-?(?:\\d+\\.?\\d*|\\.\\d+)";
@@ -127,7 +127,7 @@ export function sanitizeTokens(tokens: Record<string, string>): { tokens: Record
   const out: Record<string, string> = {};
   const ignored: string[] = [];
   for (const [name, value] of Object.entries(tokens)) {
-    if (validateTokenValue(name, value)) out[name] = value;
+    if (validateTokenValue(name, value)) out[name] = value.trim();
     else ignored.push(name);
   }
   return { tokens: out, ignored };

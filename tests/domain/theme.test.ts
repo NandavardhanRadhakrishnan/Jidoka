@@ -39,6 +39,21 @@ test("font tokens get the system fallback", () => {
   expect(renderThemeCss({ "--font-body": '"Inter"' })).toContain("system-ui");
 });
 
+test("style-breakout and comment openers are rejected for every kind", () => {
+  for (const [name, bad] of [
+    ["--font-body", "Inter</style><script>x</script>"],
+    ["--shadow-sm", "0 0 1px red /* open"],
+    ["--color-accent", "red/*"],
+  ] as const) {
+    expect(validateTokenValue(name, bad)).toBe(false);
+    expect(renderThemeCss({ [name]: bad })).toBe(":root{}");
+  }
+});
+
+test("sanitizeTokens stores the trimmed value that was validated", () => {
+  expect(sanitizeTokens({ "--radius-md": "  6px " }).tokens).toEqual({ "--radius-md": "6px" });
+});
+
 test("kind validation and length cap", () => {
   expect(validateTokenValue("--radius-md", "6px")).toBe(true);
   expect(validateTokenValue("--radius-md", "calc(1px + 2px)")).toBe(true);
