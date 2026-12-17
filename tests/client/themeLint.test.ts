@@ -126,7 +126,55 @@ describe("scanner self-tests", () => {
       "6:inline style borderTop",
       "6:inline style padding",
       "7:inline style background",
+      "9:inline style indirect",
     ]);
+  });
+
+  test("scanner flags identifier / call indirection in style=", () => {
+    const src = "<a style={smallGhostBtn} />\n<b style={makeStyle(x)} />\n<c style={{ ...base, width: 1 }} />";
+    expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual([
+      "1:inline style indirect",
+      "2:inline style indirect",
+      "3:inline style indirect",
+    ]);
+  });
+
+  test("scanner flags themeable keys inside ternary and && branches, and indirect branches", () => {
+    const src = [
+      "<a style={on ? { color: 'x', width: 1 } : { flex: 1 }} />",
+      "<b style={on && { padding: 2 }} />",
+      "<c style={on ? { flex: 1 } : sty} />",
+      "<d style={on ? { width: 1 } : undefined} />",
+    ].join("\n");
+    expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual([
+      "1:inline style color",
+      "2:inline style padding",
+      "3:inline style indirect",
+    ]);
+  });
+
+  test("scanner flags shorthand properties", () => {
+    const src = "<a style={{ color, width }} />\n<b style={{ fontSize }} />";
+    expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual(["1:inline style color", "2:inline style fontSize"]);
+  });
+
+  test("scanner honors theme-fixed in TSX on same or preceding line", () => {
+    const src = [
+      "<a style={{ marginLeft: depth * 12 /* theme-fixed: tree indent */ }} />",
+      "{/* theme-fixed: dynamic tone */}",
+      "<b style={{ color: tone }} />",
+      "<c style={{",
+      "  // theme-fixed: computed",
+      "  paddingLeft: d * 8,",
+      "  color: tone,",
+      "}} />",
+    ].join("\n");
+    expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual(["7:inline style color"]);
+  });
+
+  test("scanner allows dynamic-geometry-only object literals", () => {
+    const src = "<a style={{ width: w, height: h, top: 1, left: 2, transform: t, flex: 1, gridTemplateColumns: g }} />";
+    expect(scanTsx(src)).toEqual([]);
   });
 
   test("scanner formats findings as file:line", () => {

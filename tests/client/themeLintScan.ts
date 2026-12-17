@@ -209,24 +209,127 @@ function topLevelSegments(body: string, base: number): { text: string; offset: n
   return segs;
 }
 
+/** Lines carrying a `theme-fixed:` comment (block, line, or JSX-wrapped comment); both ends of a block. */
+function tsxFixedLines(src: string): Set<number> {
+  const lines = new Set<number>();
+  const lineAt = (idx: number) => src.slice(0, idx).split("\n").length;
+  for (const m of src.matchAll(/\/\*\s*theme-fixed:[\s\S]*?\*\/|\/\/\s*theme-fixed:[^\n]*/g)) {
+    lines.add(lineAt(m.index!));
+    lines.add(lineAt(m.index! + m[0].length));
+  }
+  return lines;
+}
+
+function matchParen(src: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    const ch = src[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const q = ch;
+      for (i++; i < src.length && src[i] !== q; i++) if (src[i] === "\\") i++;
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return i + 1;
+  }
+  return src.length;
+}
+
+/** Index of the first top-level (depth 0, outside strings) occurrence of `needle` in [from, to), or -1. */
+function topLevelIndexOf(src: string, from: number, to: number, needle: string): number {
+  let depth = 0;
+  for (let i = from; i < to; i++) {
+    const ch = src[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const q = ch;
+      for (i++; i < to && src[i] !== q; i++) if (src[i] === "\\") i++;
+      continue;
+    }
+    if (ch === "{" || ch === "(" || ch === "[") depth++;
+    else if (ch === "}" || ch === ")" || ch === "]") depth--;
+    else if (depth === 0 && src.startsWith(needle, i)) {
+      if (needle === "?" && (src[i + 1] === "." || src[i + 1] === "?")) {
+        i++;
+        continue;
+      }
+      return i;
+    }
+  }
+  return -1;
+}
+
+type Emit = (idx: number, rule: string, snippet: string) => void;
+
+/**
+ * Check one `style={...}` expression occupying src[from, to). Plain object literals are scanned for themeable keys
+ * (shorthand included); ternary and && branches are scanned individually; anything else (identifier, call, member
+ * access, spread of a variable) cannot be verified and is reported as "inline style indirect".
+ */
+function scanStyleExpr(src: string, from: number, to: number, emit: Emit): void {
+  while (from < to && /\s/.test(src[from]!)) from++;
+  while (to > from && /\s/.test(src[to - 1]!)) to--;
+  const text = src.slice(from, to);
+  if (!text) return;
+  if (text[0] === "(" && matchParen(src, from) === to) return scanStyleExpr(src, from + 1, to - 1, emit);
+  const q = topLevelIndexOf(src, from, to, "?");
+  if (q !== -1) {
+    // matching top-level ':' (skipping nested ternaries)
+    let nest = 0;
+    let colon = -1;
+    for (let i = q + 1; i < to; i++) {
+      const sub = topLevelIndexOf(src, i, to, "?");
+      const c = topLevelIndexOf(src, i, to, ":");
+      if (c === -1) break;
+      if (sub !== -1 && sub < c) {
+        nest++;
+        i = sub;
+        continue;
+      }
+      if (nest === 0) {
+        colon = c;
+        break;
+      }
+      nest--;
+      i = c;
+    }
+    if (colon === -1) return emit(from, "inline style indirect", text.slice(0, 100));
+    scanStyleExpr(src, q + 1, colon, emit);
+    return scanStyleExpr(src, colon + 1, to, emit);
+  }
+  const and = topLevelIndexOf(src, from, to, "&&");
+  if (and !== -1) return scanStyleExpr(src, and + 2, to, emit);
+  if (/^(undefined|null|false)$/.test(text)) return;
+  if (text[0] === "{" && matchBrace(src, from) === to) {
+    for (const seg of topLevelSegments(src.slice(from + 1, to - 1), from + 1)) {
+      if (seg.text.startsWith("...")) {
+        emit(seg.offset, "inline style indirect", seg.text.slice(0, 100));
+        continue;
+      }
+      const km = seg.text.match(/^["']?([A-Za-z]+)["']?\s*(?::|$)/);
+      if (!km || !isThemeableStyleKey(km[1]!)) continue;
+      emit(seg.offset, `inline style ${km[1]}`, seg.text.replace(/\s+/g, " ").slice(0, 100));
+    }
+    return;
+  }
+  emit(from, "inline style indirect", text.replace(/\s+/g, " ").slice(0, 100));
+}
+
 export function scanTsx(src: string): Finding[] {
   const found: Finding[] = [];
   const lineAt = (idx: number) => src.slice(0, idx).split("\n").length;
-  const re = /style=\{\{/g;
+  const fixed = tsxFixedLines(src);
+  const re = /\bstyle=\{/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(src))) {
-    const open = m.index + "style={".length; // the inner `{`
+    const open = m.index + "style=".length; // the `{` of the JSX expression container
     const close = matchBrace(src, open);
-    const body = src.slice(open + 1, close - 1);
-    for (const seg of topLevelSegments(body, open + 1)) {
-      const km = seg.text.match(/^["']?([A-Za-z]+)["']?\s*:/);
-      if (!km || !isThemeableStyleKey(km[1]!)) continue;
-      found.push({
-        line: lineAt(seg.offset),
-        rule: `inline style ${km[1]}`,
-        snippet: seg.text.replace(/\s+/g, " ").slice(0, 100),
-      });
-    }
+    const attrLine = lineAt(m.index);
+    const attrFixed = fixed.has(attrLine) || fixed.has(attrLine - 1);
+    scanStyleExpr(src, open + 1, close - 1, (idx, rule, snippet) => {
+      const line = lineAt(idx);
+      if (attrFixed || fixed.has(line) || fixed.has(line - 1)) return;
+      found.push({ line, rule, snippet });
+    });
     re.lastIndex = close;
   }
   return found;
