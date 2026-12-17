@@ -52,6 +52,8 @@ export interface StepLogEntry {
 export interface RunResult {
   context: Record<string, unknown>;
   assignee: Assignee | null;
+  /** The last assign step's default roster person; the orchestrator applies any source override. */
+  assigneePersonId?: string | null;
   log: StepLogEntry[];
   /** What a human should have open when they pick this task up. */
   handoff?: ResolvedHandoffTarget[];
@@ -104,6 +106,8 @@ export interface SuspendedRun {
   context: Record<string, unknown>;
   log: StepLogEntry[];
   assignee: Assignee | null;
+  /** Absent in runs suspended before named assignees existed. */
+  assigneePersonId?: string | null;
   handoff?: ResolvedHandoffTarget[];
   agentTask?: ResolvedAgentTask;
 }
@@ -219,6 +223,7 @@ const MAX_DEPTH = 5;
 interface RunState {
   context: Record<string, unknown>;
   assignee: Assignee | null;
+  assigneePersonId?: string | null;
   log: StepLogEntry[];
   stack: string[];
   handoff?: ResolvedHandoffTarget[];
@@ -227,7 +232,7 @@ interface RunState {
   suspended?: PendingWait;
 }
 
-type PendingWait = Omit<SuspendedRun, "context" | "log" | "assignee" | "handoff" | "agentTask">;
+type PendingWait = Omit<SuspendedRun, "context" | "log" | "assignee" | "assigneePersonId" | "handoff" | "agentTask">;
 
 /** Where a resumed run picks up, and what ended the wait. */
 interface ResumePoint {
@@ -509,6 +514,7 @@ async function runSteps(
       }
       case "assign": {
         state.assignee = step.to;
+        state.assigneePersonId = step.to === "human" ? (step.person ?? null) : null;
         if (step.note) state.context[`note:${step.id}`] = renderTemplate(step.note, scope);
         if (step.open?.length) state.handoff = resolveHandoff(step.open, scope, undefined, owningRuleId);
         if (step.to === "ai") state.agentTask = resolveAgentTask(step.agentTask, scope);
@@ -587,6 +593,7 @@ function toResult(state: RunState): RunResult {
   const result: RunResult = {
     context: state.context,
     assignee: state.assignee,
+    assigneePersonId: state.assigneePersonId ?? null,
     log: state.log,
     ...(state.handoff ? { handoff: state.handoff } : {}),
     ...(state.agentTask ? { agentTask: state.agentTask } : {}),
@@ -597,6 +604,7 @@ function toResult(state: RunState): RunResult {
       context: state.context,
       log: state.log,
       assignee: state.assignee,
+      assigneePersonId: state.assigneePersonId ?? null,
       ...(state.handoff ? { handoff: state.handoff } : {}),
       ...(state.agentTask ? { agentTask: state.agentTask } : {}),
     };
@@ -643,6 +651,7 @@ export async function resumeRule(
   const state: RunState = {
     context: { ...suspended.context },
     assignee: suspended.assignee,
+    assigneePersonId: suspended.assigneePersonId ?? null,
     log: [...suspended.log],
     stack: selfStack(deps),
     ...(suspended.handoff ? { handoff: suspended.handoff } : {}),
