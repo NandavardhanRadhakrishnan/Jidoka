@@ -172,6 +172,38 @@ describe("scanner self-tests", () => {
     expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual(["7:inline style color"]);
   });
 
+  test("scanner does not let comments hide keys", () => {
+    const src = [
+      "<a style={{ // first\n  color: tone }} />", // color on line 2
+      "<b style={{ width: 1, // note\n  color: 'red' }} />", // color on line 4
+      "<c style={{ width: 1, /* a, b */\n  padding: 2 }} />", // padding on line 6
+      "<d style={{ width: 1, // a, b\n  gap: 3 }} />", // gap on line 8
+    ].join("\n");
+    expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual([
+      "2:inline style color",
+      "4:inline style color",
+      "6:inline style padding",
+      "8:inline style gap",
+    ]);
+  });
+
+  test("scanner flags computed keys and unparsable segments as indirect", () => {
+    const src = "<a style={{ [k]: v }} />\n<b style={{ width: 1, [`x${y}`]: 2 }} />";
+    expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual(["1:inline style indirect", "2:inline style indirect"]);
+  });
+
+  test("scanner theme-fixed exempts only its own or next line, not the whole attribute", () => {
+    const src = [
+      "{/* theme-fixed: x */}", // 1
+      "<div style={{", // 2
+      "  width: 1,", // 3
+      "  color: tone,", // 4: two lines below the comment, flagged
+      "  padding: p, // theme-fixed: y", // 5: same-line exempt
+      "}} />",
+    ].join("\n");
+    expect(scanTsx(src).map((x) => `${x.line}:${x.rule}`)).toEqual(["4:inline style color"]);
+  });
+
   test("scanner allows dynamic-geometry-only object literals", () => {
     const src = "<a style={{ width: w, height: h, top: 1, left: 2, transform: t, flex: 1, gridTemplateColumns: g }} />";
     expect(scanTsx(src)).toEqual([]);

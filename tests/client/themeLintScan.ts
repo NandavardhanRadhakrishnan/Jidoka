@@ -258,7 +258,30 @@ function topLevelIndexOf(src: string, from: number, to: number, needle: string):
   return -1;
 }
 
-type Emit = (idx: number, rule: string, snippet: string) => void;
+/** Replace // and block comments in code with spaces (newlines kept) so offsets and lines are unchanged. */
+function blankComments(code: string): string {
+  let out = "";
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i]!;
+    if (ch === '"' || ch === "'" || ch === "`") {
+      let j = i + 1;
+      for (; j < code.length && code[j] !== ch; j++) if (code[j] === "\\") j++;
+      out += code.slice(i, j + 1);
+      i = j;
+    } else if (ch === "/" && code[i + 1] === "/") {
+      while (i < code.length && code[i] !== "\n") out += code[i++] === "\n" ? "\n" : " ";
+      i--;
+    } else if (ch === "/" && code[i + 1] === "*") {
+      const end = code.indexOf("*/", i + 2);
+      const stop = end === -1 ? code.length : end + 2;
+      for (; i < stop; i++) out += code[i] === "\n" ? "\n" : " ";
+      i--;
+    } else out += ch;
+  }
+  return out;
+}
+
+type Emit =(idx: number, rule: string, snippet: string) => void;
 
 /**
  * Check one `style={...}` expression occupying src[from, to). Plain object literals are scanned for themeable keys
@@ -300,13 +323,14 @@ function scanStyleExpr(src: string, from: number, to: number, emit: Emit): void 
   if (and !== -1) return scanStyleExpr(src, and + 2, to, emit);
   if (/^(undefined|null|false)$/.test(text)) return;
   if (text[0] === "{" && matchBrace(src, from) === to) {
-    for (const seg of topLevelSegments(src.slice(from + 1, to - 1), from + 1)) {
-      if (seg.text.startsWith("...")) {
-        emit(seg.offset, "inline style indirect", seg.text.slice(0, 100));
+    for (const seg of topLevelSegments(blankComments(src.slice(from + 1, to - 1)), from + 1)) {
+      const km = seg.text.match(/^["']?([A-Za-z]+)["']?\s*(?::|$)/);
+      // Fail closed: spreads, computed keys and anything unparsable are unverifiable.
+      if (seg.text.startsWith("...") || !km) {
+        emit(seg.offset, "inline style indirect", seg.text.replace(/\s+/g, " ").slice(0, 100));
         continue;
       }
-      const km = seg.text.match(/^["']?([A-Za-z]+)["']?\s*(?::|$)/);
-      if (!km || !isThemeableStyleKey(km[1]!)) continue;
+      if (!isThemeableStyleKey(km[1]!)) continue;
       emit(seg.offset, `inline style ${km[1]}`, seg.text.replace(/\s+/g, " ").slice(0, 100));
     }
     return;
@@ -323,11 +347,9 @@ export function scanTsx(src: string): Finding[] {
   while ((m = re.exec(src))) {
     const open = m.index + "style=".length; // the `{` of the JSX expression container
     const close = matchBrace(src, open);
-    const attrLine = lineAt(m.index);
-    const attrFixed = fixed.has(attrLine) || fixed.has(attrLine - 1);
     scanStyleExpr(src, open + 1, close - 1, (idx, rule, snippet) => {
       const line = lineAt(idx);
-      if (attrFixed || fixed.has(line) || fixed.has(line - 1)) return;
+      if (fixed.has(line) || fixed.has(line - 1)) return; // per key, same semantics as CSS
       found.push({ line, rule, snippet });
     });
     re.lastIndex = close;
