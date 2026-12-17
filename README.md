@@ -30,6 +30,14 @@ export ANTHROPIC_API_KEY=sk-ant-...        # or JIDOKA_AI_PROVIDER=openai + OPEN
 bun run dev
 ```
 
+## Named assignees
+
+An `assign` step to a human can name a roster person as the type's default:
+`{ "id": "s4", "type": "assign", "to": "human", "person": "<person id>" }` (only with `"to": "human"`).
+A person the source reports as the item's `assignee` (a participant with that role who is on the
+roster) wins over the default; with neither, the task goes to an unnamed human as before. On the
+board, whoever is assigned can be changed by hand from the task drawer ("assign").
+
 ## Handoff: picking up a task
 
 When a rule assigns a task to a human, it can also say what that person should

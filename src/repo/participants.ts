@@ -81,6 +81,22 @@ export function listParticipants(db: Database, taskId: string): ResolvedParticip
   });
 }
 
+/** The person a source says a task is assigned to: the first source-reported
+ *  `assignee` participant (source order) whose identity is in the roster. */
+export function firstSourceAssigneePersonId(db: Database, taskId: string): string | null {
+  const row = db
+    .query(
+      `SELECT pi.person_id AS person_id
+         FROM task_participants tp
+         JOIN person_identities pi ON pi.identity = tp.identity
+        WHERE tp.task_id = ? AND tp.added_by = 'source' AND tp.role = 'assignee'
+        ORDER BY tp.created_at, tp.rowid
+        LIMIT 1`,
+    )
+    .get(taskId) as { person_id: string } | null;
+  return row?.person_id ?? null;
+}
+
 /** Puts a roster person on a task by hand — unless a row on this task already
  *  resolves to them, so adding a source's unknown sender never duplicates them. */
 export function tagPerson(db: Database, taskId: string, personId: string): void {

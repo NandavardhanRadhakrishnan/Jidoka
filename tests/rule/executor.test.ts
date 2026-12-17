@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { runRule, rerunStep } from "../../src/rule/executor";
+import { runRule, resumeRule, rerunStep } from "../../src/rule/executor";
 import { RuleDefinitionSchema } from "../../src/domain/rule";
 import type { AiProvider } from "../../src/ai/provider";
 import type { Task } from "../../src/domain/task";
@@ -16,6 +16,7 @@ const task: Task = {
   typeCandidates: null,
   state: "processing",
   assignee: null,
+  assigneePersonId: null,
   deadline: null,
   priority: "normal",
   dedupCandidateId: null,
@@ -767,4 +768,49 @@ test("an assign-to-human step never sets agentTask", async () => {
   );
 
   expect(result.agentTask).toBeUndefined();
+});
+
+test("assign with person reports it in RunResult.assigneePersonId", async () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [{ id: "s1", type: "assign", to: "human", person: "p-1" }],
+  });
+  const result = await runRule({ provider: scriptedProvider([]), callTool: noTools, loadRule: noRules }, definition, task);
+  expect(result.assignee).toBe("human");
+  expect(result.assigneePersonId).toBe("p-1");
+});
+
+test("assign to ai never reports a person", async () => {
+  const definition = RuleDefinitionSchema.parse({ steps: [{ id: "s1", type: "assign", to: "ai" }] });
+  const result = await runRule({ provider: scriptedProvider([]), callTool: noTools, loadRule: noRules }, definition, task);
+  expect(result.assigneePersonId ?? null).toBeNull();
+});
+
+test("a later assign replaces the earlier default person", async () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [
+      { id: "s1", type: "assign", to: "human", person: "p-1" },
+      { id: "s2", type: "assign", to: "human" },
+    ],
+  });
+  const result = await runRule({ provider: scriptedProvider([]), callTool: noTools, loadRule: noRules }, definition, task);
+  expect(result.assigneePersonId ?? null).toBeNull();
+});
+
+test("a suspended run carries the default person through resumeRule", async () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [
+      { id: "s1", type: "assign", to: "human", person: "p-1" },
+      { id: "s2", type: "wait", who: "customer", endsOn: ["human"], output: "w" },
+    ],
+  });
+  const deps = { provider: scriptedProvider([]), callTool: noTools, loadRule: noRules };
+  const first = await runRule(deps, definition, task);
+  expect(first.suspended?.assigneePersonId).toBe("p-1");
+  const resumed = await resumeRule(deps, definition, task, first.suspended!, "done");
+  expect(resumed.assigneePersonId).toBe("p-1");
+
+  // A SuspendedRun stored before this field existed resumes with no person.
+  const { assigneePersonId: _drop, ...legacy } = first.suspended!;
+  const old = await resumeRule(deps, definition, task, legacy, "done");
+  expect(old.assigneePersonId ?? null).toBeNull();
 });

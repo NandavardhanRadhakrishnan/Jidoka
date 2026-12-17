@@ -10,6 +10,7 @@ import {
   listChildren,
 } from "../../src/repo/tasks";
 import { listAudit } from "../../src/repo/audit";
+import { createPerson, deletePerson } from "../../src/repo/roster";
 
 function freshDb() {
   const db = openDb(":memory:");
@@ -204,4 +205,24 @@ test("insertTask honors chain fields and listChildren returns only that parent's
   const patched = updateTask(db, p.id, { chainRuleId: "r1" });
   expect(getTask(db, p.id)?.chainRuleId).toBe("r1");
   expect(patched.chainRuleId).toBe("r1");
+});
+
+test("assigneePersonId defaults to null and round-trips through updateTask", () => {
+  const db = freshDb();
+  const task = insertTask(db, sample);
+  expect(task.assigneePersonId).toBeNull();
+  const person = createPerson(db, { name: "Priya", orgId: null });
+  updateTask(db, task.id, { assigneePersonId: person.id });
+  expect(getTask(db, task.id)?.assigneePersonId).toBe(person.id);
+  updateTask(db, task.id, { assigneePersonId: null });
+  expect(getTask(db, task.id)?.assigneePersonId).toBeNull();
+});
+
+test("deleting the person sets assigneePersonId to null", () => {
+  const db = freshDb();
+  const task = insertTask(db, sample);
+  const person = createPerson(db, { name: "Priya", orgId: null });
+  updateTask(db, task.id, { assigneePersonId: person.id });
+  deletePerson(db, person.id);
+  expect(getTask(db, task.id)?.assigneePersonId).toBeNull();
 });

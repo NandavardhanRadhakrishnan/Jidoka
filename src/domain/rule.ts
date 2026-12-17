@@ -111,6 +111,14 @@ const AssignStep = z.object({
    * a low iteration cap.
    */
   agentTask: AgentTaskSpec.optional(),
+  /**
+   * Roster person this task goes to by default; only with `to: "human"`. A
+   * person the source reports as the item's assignee takes precedence.
+   */
+  person: z.string().optional(),
+}).refine((step) => step.person === undefined || step.to === "human", {
+  message: "person can only be set when assigning to a human",
+  path: ["person"],
 });
 
 const CallRuleStep = z.object({

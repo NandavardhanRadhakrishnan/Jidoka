@@ -22,7 +22,7 @@ Step shapes:
   "tools" may be an empty list. "resumeSessionFrom" names the context key holding an earlier run's session id (an agent step's session lands at "<its output>_session"); when that key has a value, the step continues that conversation instead of starting fresh. A toolless agent step still runs a real session and leaves a conversation a human can resume from a handoff, which is what you want when no MCP tools are available.
 - { "id": "s2", "type": "mcp_tool", "server": "<server>", "tool": "<tool>", "input": { ... }, "output": "<context key>" }
 - { "id": "s3", "type": "branch", "on": "<context key>", "cases": { "<value>": [ ...steps ] }, "default": [ ...steps ] }
-- { "id": "s4", "type": "assign", "to": "ai" | "human", "note": "<optional note>", "open": [ ...handoff targets ] }
+- { "id": "s4", "type": "assign", "to": "ai" | "human", "person": "<roster person id, only with \"human\", optional>", "note": "<optional note>", "open": [ ...handoff targets ] }
 - { "id": "s5", "type": "wait", "who": "<who or what is waited on>", "until": { "after": "3d" } | { "deadlineOffset": "+31d" }, "endsOn": ["reply" | "human"], "note": "<optional>", "output": "<context key>" }
   A wait parks the task until the timer in "until" fires ("after" is elapsed time, "deadlineOffset" is relative to the task's deadline, e.g. "+31d" or "-2d"), a reply arrives (if "endsOn" has "reply"), or a person marks it done (if "endsOn" has "human"). The outcome lands in the output key as replied, done or timed_out; branch on it.
 - { "id": "s6", "type": "spawn", "taskType": "<task type id from the chain catalogue>", "title": "<optional title for the child task, may use templates>", "brief": "<optional instructions for the child, may use templates>", "pass": ["<earlier spawn output>", ...], "output": "<context key>" }
@@ -41,6 +41,7 @@ Rules:
 - Use an "ai" step for a single self-contained judgement (summarize, classify, draft) over what the task already contains.
 - Use an "agent" step when gathering context needs an unknown number of lookups — "read the related mails", "find the matching order" — and list exactly the tools it may use, or when the point is to leave a session a human will resume, in which case the tools list may be empty.
 - Use an "mcp_tool" step when the exact call is known in advance.
+- Set "person" on an assign-to-human step only when the description names who should get these tasks, using the id from the roster list; otherwise omit it. A person the source reports as a task's assignee takes precedence at run time.
 - When assigning to a human, add handoff targets so they do not have to go hunting: the source item's URL when the task has one, any draft the rule produced, and a session target for an agent step whose conversation is worth resuming (its id is at "<that step's output>_session").
 - Step ids are unique within the rule.
 - A wait is a mid-flow step, never the last step: after it, branch on its output key (values replied, done, timed_out) and assign in every branch. In short, every wait must end: give it "until", or "human" in "endsOn". Each wait needs its own output key.
@@ -52,6 +53,12 @@ Rules:
 - When a step branches on an AI classification, make the ai step's prompt state the exact allowed output values, and use those values as the branch case keys.
 - If this type's tasks are one message in an ongoing conversation (an email thread, an issue with comments, a chat), the task can come back for a follow-up pass when the conversation moves on. Make sure the rule reads the full history before responding — use a read tool that returns the comments or prior messages, not just the single item's own fields — and give an agent step that may run again "resumeSessionFrom": "<that step's output>_session", so a follow-up pass continues the same conversation instead of drafting from scratch. On a follow-up pass "{{context.isFollowUp}}" is "true".`;
 
+export interface BuilderPerson {
+  id: string;
+  name: string;
+  org?: string | null;
+}
+
 export interface BuildInput {
   type: TaskType;
   description: string;
@@ -59,6 +66,8 @@ export interface BuildInput {
   models: ModelOption[];
   /** Task types a `spawn` step may name; their catalogue joins the prompt and spawns are validated against them. */
   chainTypes?: ChainTypeInfo[];
+  /** Roster people an assign step may name; their ids join the prompt and `person` is validated against them. */
+  people?: BuilderPerson[];
   previousRule?: { definition: RuleDefinition; hints: Hint[] };
 }
 
@@ -82,6 +91,11 @@ function chainCatalog(types: ChainTypeInfo[]): string {
   const usable = types.filter((t) => t.hasActiveRule);
   if (!usable.length) return "(no task types have an active rule — do not use spawn steps)";
   return usable.map((t) => `- id: ${t.id} | ${t.name}`).join("\n");
+}
+
+function rosterCatalog(people: BuilderPerson[]): string {
+  if (!people.length) return "(the roster is empty — do not set \"person\")";
+  return people.map((p) => `- id: ${p.id} | ${p.name}${p.org ? ` (${p.org})` : ""}`).join("\n");
 }
 
 function hintStepLabel(definition: RuleDefinition, stepId: string): string {
@@ -129,6 +143,13 @@ ${modelCatalogText(input.models)}${
 Task types a spawn step may create (use the id as "taskType"):
 ${chainCatalog(input.chainTypes)}`
       : ""
+  }${
+    input.people
+      ? `
+
+Roster people an assign step may name (use the id as "person"):
+${rosterCatalog(input.people)}`
+      : ""
   }`;
 
   if (!input.previousRule) return base;
@@ -148,6 +169,7 @@ export function validateReferences(
   tools: ToolSpec[],
   models: ModelOption[],
   chainTypes?: ChainTypeInfo[],
+  people?: { id: string }[],
 ): string[] {
   const available = new Set(tools.map((t) => t.name));
   const availableModels = new Set(models.map((m) => m.id));
@@ -167,6 +189,9 @@ export function validateReferences(
     }
 
     if (step.type === "assign") {
+      if (step.person && people && !people.some((p) => p.id === step.person)) {
+        problems.push(`unknown person "${step.person}" in assign step ${step.id}`);
+      }
       for (const target of step.open ?? []) {
         if (target.kind === "draft" && target.send) {
           const name = `${target.send.server}${TOOL_SEPARATOR}${target.send.tool}`;
@@ -247,7 +272,7 @@ Fix it and reply with corrected JSON only.`;
       continue;
     }
 
-    const problems = validateReferences(parsed.data, input.tools, input.models, input.chainTypes);
+    const problems = validateReferences(parsed.data, input.tools, input.models, input.chainTypes, input.people);
     if (problems.length) {
       feedback = problems.join("; ");
       continue;

@@ -24,6 +24,7 @@ import {
   refreshPriorityForType,
   completeTask,
   reopenTask,
+  assignTaskToPerson,
   drainPendingChange,
   settleBackgroundDrains,
   type AppDeps,
@@ -33,6 +34,8 @@ import { listParticipants, upsertSourceParticipants } from "../src/repo/particip
 import { listAudit } from "../src/repo/audit";
 import { upsertValid, setResolvedIdentity } from "../src/repo/extensions";
 import type { AiProvider } from "../src/ai/provider";
+import { createPerson, addIdentity, deletePerson } from "../src/repo/roster";
+import { RosterNotFoundError } from "../src/domain/roster";
 import type { AgentRunInput, AgentRunner } from "../src/agent/runner";
 
 function freshDb() {
@@ -1755,4 +1758,156 @@ test("merging a duplicate's pending change into a reopenable target follows it u
   expect(provider.prompts[0]).toContain("the duplicate's reply");
   expect(getTask(db, target.id)?.context.pendingChange).toBeUndefined();
   expect(getTask(db, target.id)?.context.summary).toBe("pass 2");
+});
+
+// --- named assignees ---------------------------------------------------
+
+function typeAssigning(db: ReturnType<typeof freshDb>, step: Record<string, unknown>) {
+  const type = insertTaskType(db, { name: "Named", description: "d" });
+  activateRule(db, insertRule(db, { typeId: type.id, definition: { steps: [{ id: "s1", type: "assign", ...step }] as any } }).id);
+  return type;
+}
+
+function personWithIdentity(db: ReturnType<typeof freshDb>, name: string, identity?: string) {
+  const person = createPerson(db, { name, orgId: null });
+  if (identity) addIdentity(db, person.id, identity);
+  return person;
+}
+
+function ingested(db: ReturnType<typeof freshDb>, typeId: string) {
+  return updateTask(db, insertTask(db, sample).id, { typeId });
+}
+
+test("a source assignee in the roster overrides the step's person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const sam = personWithIdentity(db, "Sam", "github:sam");
+  const type = typeAssigning(db, { to: "human", person: priya.id });
+  const task = ingested(db, type.id);
+  upsertSourceParticipants(db, task.id, [{ identity: "github:sam", role: "assignee" }]);
+  const result = await runRuleForTask(deps(db, []), task);
+  expect(result.state).toBe("assigned_human");
+  expect(result.assigneePersonId).toBe(sam.id);
+});
+
+test("an assignee not in the roster falls back to the step's person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const type = typeAssigning(db, { to: "human", person: priya.id });
+  const task = ingested(db, type.id);
+  upsertSourceParticipants(db, task.id, [{ identity: "github:nobody", role: "assignee" }]);
+  const result = await runRuleForTask(deps(db, []), task);
+  expect(result.assigneePersonId).toBe(priya.id);
+});
+
+test("a deleted default person lands as an unnamed human", async () => {
+  const db = freshDb();
+  const gone = personWithIdentity(db, "Gone");
+  const type = typeAssigning(db, { to: "human", person: gone.id });
+  deletePerson(db, gone.id);
+  const result = await runRuleForTask(deps(db, []), ingested(db, type.id));
+  expect(result.state).toBe("assigned_human");
+  expect(result.assigneePersonId).toBeNull();
+});
+
+test("assign to ai leaves assigneePersonId null even with an assignee participant", async () => {
+  const db = freshDb();
+  personWithIdentity(db, "Sam", "github:sam");
+  const type = typeAssigning(db, { to: "ai" });
+  const task = ingested(db, type.id);
+  upsertSourceParticipants(db, task.id, [{ identity: "github:sam", role: "assignee" }]);
+  const result = await runRuleForTask(deps(db, []), task);
+  expect(result.assignee).toBe("ai");
+  expect(result.assigneePersonId).toBeNull();
+});
+
+test("a rerun that assigns to ai clears a previously named person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const type = typeAssigning(db, { to: "ai" });
+  const task = updateTask(db, ingested(db, type.id).id, { assigneePersonId: priya.id });
+  const result = await runRuleForTask(deps(db, []), task);
+  expect(result.assigneePersonId).toBeNull();
+});
+
+test("reopenTask keeps the named person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const type = typeAssigning(db, { to: "human" });
+  const task = updateTask(db, ingested(db, type.id).id, {
+    state: "done",
+    assignee: "human",
+    assigneePersonId: priya.id,
+  });
+  expect(reopenTask(deps(db, []), task.id).assigneePersonId).toBe(priya.id);
+  await settleBackgroundDrains();
+});
+
+test("assignTaskToPerson sets, clears and audits for an assigned_human task", () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const task = updateTask(db, insertTask(db, sample).id, { state: "assigned_human", assignee: "human" });
+  const set = assignTaskToPerson(deps(db, []), task.id, priya.id);
+  expect(set.assigneePersonId).toBe(priya.id);
+  expect(auditKinds(db, task.id, "assignee_set")).toHaveLength(1);
+  expect(assignTaskToPerson(deps(db, []), task.id, null).assigneePersonId).toBeNull();
+  expect(auditKinds(db, task.id, "assignee_set")).toHaveLength(2);
+});
+
+test("assignTaskToPerson refuses other states and unknown people", () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const waiting = updateTask(db, insertTask(db, sample).id, { state: "waiting", assignee: "human" });
+  expect(() => assignTaskToPerson(deps(db, []), waiting.id, priya.id)).toThrow("task is not assigned to a human");
+  const human = updateTask(db, insertTask(db, { ...sample, externalId: "m2" }).id, { state: "assigned_human", assignee: "human" });
+  expect(() => assignTaskToPerson(deps(db, []), human.id, "nope")).toThrow(RosterNotFoundError);
+});
+
+// --- named assignees: stale person (final review) ------------------------
+
+test("a run that parks the task in waiting clears a previously named person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const type = insertTaskType(db, { name: "Waits", description: "d" });
+  activateRule(
+    db,
+    insertRule(db, {
+      typeId: type.id,
+      definition: {
+        steps: [{ id: "w1", type: "wait", who: "customer", endsOn: ["human"], output: "w" }, { id: "s1", type: "assign", to: "human" }],
+      } as any,
+    }).id,
+  );
+  const task = updateTask(db, ingested(db, type.id).id, { assignee: "human", assigneePersonId: priya.id });
+  const result = await runRuleForTask(deps(db, []), task);
+  expect(result.state).toBe("waiting");
+  expect(result.assigneePersonId).toBeNull();
+  expect(getTask(db, task.id)?.assigneePersonId).toBeNull();
+});
+
+test("retriage that sends a named task to onboarding clears the person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const type = typeAssigning(db, { to: "human", person: priya.id });
+  const task = updateTask(db, ingested(db, type.id).id, { state: "assigned_human", assignee: "human", assigneePersonId: priya.id });
+  const app = deps(db, [
+    JSON.stringify({ scores: [], proposal: { name: "Something new", description: "d", rationale: "r" } }),
+  ]);
+  const result = await retriageTask(app, task);
+  expect(result.state).toBe("needs_onboarding");
+  expect(result.assigneePersonId).toBeNull();
+});
+
+test("skipOnboarding names the source's assignee, and never keeps a stale person", async () => {
+  const db = freshDb();
+  const priya = personWithIdentity(db, "Priya");
+  const sam = personWithIdentity(db, "Sam", "github:sam");
+  const stale = updateTask(db, insertTask(db, sample).id, { state: "needs_onboarding", assigneePersonId: priya.id });
+  const unnamed = await skipOnboarding(deps(db, []), stale.id);
+  expect(unnamed.assigneePersonId).toBeNull();
+
+  const reported = insertTask(db, { ...sample, externalId: "m2" });
+  upsertSourceParticipants(db, reported.id, [{ identity: "github:sam", role: "assignee" }]);
+  updateTask(db, reported.id, { state: "needs_onboarding" });
+  expect((await skipOnboarding(deps(db, []), reported.id)).assigneePersonId).toBe(sam.id);
 });

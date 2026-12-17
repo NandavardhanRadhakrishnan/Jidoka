@@ -15,6 +15,7 @@ function task(overrides: Partial<Task> = {}): Task {
     typeCandidates: null,
     state: "ingested",
     assignee: null,
+    assigneePersonId: null,
     deadline: null,
     priority: "normal",
     dedupCandidateId: null,

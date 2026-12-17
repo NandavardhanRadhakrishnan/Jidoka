@@ -4,6 +4,7 @@ import { insertTask, deleteTask } from "../../src/repo/tasks";
 import * as roster from "../../src/repo/roster";
 import {
   createAndTagPerson,
+  firstSourceAssigneePersonId,
   listParticipants,
   moveParticipants,
   removeHumanParticipant,
@@ -191,4 +192,28 @@ test("a hand-added person later reported by the source is listed once, by the so
   expect(listParticipants(db, task.id).map((p) => [p.role, p.addedBy, p.person?.displayName])).toEqual([
     ["commenter", "source", "Bob"],
   ]);
+});
+
+test("firstSourceAssigneePersonId returns the first resolved assignee, skipping unresolved ones", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const task = insertTask(db, { sourceId: "gh", externalId: "1", title: "t", body: "b" });
+  const sam = roster.createPerson(db, { name: "Sam", orgId: null });
+  roster.addIdentity(db, sam.id, "github:sam");
+  upsertSourceParticipants(db, task.id, [
+    { identity: "github:ghost", role: "assignee" },
+    { identity: "github:sam", role: "assignee" },
+  ]);
+  expect(firstSourceAssigneePersonId(db, task.id)).toBe(sam.id);
+});
+
+test("firstSourceAssigneePersonId ignores other roles and hand-added rows", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const task = insertTask(db, { sourceId: "gh", externalId: "1", title: "t", body: "b" });
+  const sam = roster.createPerson(db, { name: "Sam", orgId: null });
+  roster.addIdentity(db, sam.id, "github:sam");
+  upsertSourceParticipants(db, task.id, [{ identity: "github:sam", role: "cc" }]);
+  tagPerson(db, task.id, sam.id);
+  expect(firstSourceAssigneePersonId(db, task.id)).toBeNull();
 });

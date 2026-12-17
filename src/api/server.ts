@@ -9,12 +9,15 @@ import { getTaskType, listTaskTypes, mergeTaskType, updateTaskType } from "../re
 import { getActiveRule, getRule, insertRule, listRules } from "../repo/rules";
 import { deleteHint, insertHint, listHintsForRule, listHintsForStep } from "../repo/hints";
 import { listAudit, recordAudit } from "../repo/audit";
+import { listPeople } from "../repo/roster";
+import { RosterNotFoundError } from "../domain/roster";
 import { getWait } from "../repo/taskWaits";
 import { buildChainDefinition, listSpawnSteps, needsResult } from "../rule/chain";
 import type { RuleDefinition } from "../domain/rule";
 import type { Task } from "../domain/task";
 import {
   activateTypeRule,
+  assignTaskToPerson,
   completeTask,
   confirmTaskType,
   reopenTask,
@@ -217,6 +220,25 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
     return c.json({ task: setTaskPriority(deps, id, priority) });
   });
 
+  app.post("/api/tasks/:id/assignee", async (c) => {
+    const id = c.req.param("id");
+    if (!getTask(deps.db, id)) return c.json({ error: "unknown task" }, 404);
+    const input = await readJson<{ personId?: unknown }>(c);
+    const personId = input?.personId;
+    if (personId !== null && typeof personId !== "string") {
+      return c.json({ error: "personId must be a person id or null" }, 400);
+    }
+    try {
+      return c.json({ task: assignTaskToPerson(deps, id, personId) });
+    } catch (error) {
+      if (error instanceof RosterNotFoundError) return c.json({ error: error.message }, 404);
+      if (error instanceof Error && error.message === "task is not assigned to a human") {
+        return c.json({ error: error.message }, 409);
+      }
+      throw error;
+    }
+  });
+
   app.post("/api/tasks/:id/skip-onboarding", async (c) => {
     const id = c.req.param("id");
     if (!getTask(deps.db, id)) return c.json({ error: "unknown task" }, 404);
@@ -398,7 +420,13 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
       );
     }
 
-    const problems = validateReferences(parsed.data, deps.mcp.listTools(), modelCatalog(deps.modelProvider));
+    const problems = validateReferences(
+      parsed.data,
+      deps.mcp.listTools(),
+      modelCatalog(deps.modelProvider),
+      undefined,
+      listPeople(deps.db),
+    );
     if (problems.length) {
       return c.json({ error: problems.join("; ") }, 400);
     }
@@ -517,6 +545,7 @@ export function createServer(deps: AppDeps, extraRoutes?: Hono): Hono {
       deps.mcp.listTools(),
       modelCatalog(deps.modelProvider),
       chainTypeInfo(deps),
+      listPeople(deps.db),
     );
     if (problems.length) return { error: problems.join("; ") };
     try {

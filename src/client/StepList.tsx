@@ -4,6 +4,7 @@ import type { ModelOption, TypeWithRules } from "./api";
 import type { ToolSpec } from "../ai/provider";
 import { TOOL_SEPARATOR, splitToolName } from "../mcp/names";
 import { Icon, stepKindIcon, stepKindColors, toolPerm } from "./icons";
+import { useRoster } from "./useRoster";
 import { spawnableTypes, earlierSpawnOutputs } from "./chain";
 
 let nextId = 1;
@@ -31,6 +32,46 @@ function defaultStep(type: RuleStep["type"]): RuleStep {
     case "spawn":
       return { id, type: "spawn", output: "", taskType: "" };
   }
+}
+
+function AssignPersonField({
+  step,
+  onChange,
+}: {
+  step: Extract<RuleStep, { type: "assign" }>;
+  onChange: (step: RuleStep) => void;
+}) {
+  const roster = useRoster();
+  const missing = !!step.person && !!roster && !roster.people.some((p) => p.id === step.person);
+  return (
+    <div className="field">
+      <label>Person (optional)</label>
+      <select
+        className="input"
+        value={step.person ?? ""}
+        onChange={(e) => {
+          const { person: _person, ...rest } = step;
+          onChange(e.target.value ? { ...step, person: e.target.value } : rest);
+        }}
+      >
+        <option value="">Unnamed human</option>
+        {missing && (
+          <option value={step.person} disabled>
+            Person removed
+          </option>
+        )}
+        {roster?.people.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.displayName}
+          </option>
+        ))}
+      </select>
+      {missing && <span className="tag">person removed from the roster; this step falls back to an unnamed human</span>}
+      <span className="text-muted" style={{ fontSize: 12 }}>
+        A person the source reports as the item's assignee takes precedence.
+      </span>
+    </div>
+  );
 }
 
 const STEP_TYPES: RuleStep["type"][] = ["ai", "agent", "mcp_tool", "branch", "assign", "call_rule", "wait", "spawn"];
@@ -374,11 +415,20 @@ function StepBox({
         <>
           <div className="field">
             <label>Assign to</label>
-            <select className="input" value={step.to} onChange={(e) => onChange({ ...step, to: e.target.value as "ai" | "human" })}>
+            <select
+              className="input"
+              value={step.to}
+              onChange={(e) => {
+                const to = e.target.value as "ai" | "human";
+                const { person: _person, ...rest } = step;
+                onChange(to === "human" ? { ...step, to } : { ...rest, to });
+              }}
+            >
               <option value="ai">ai</option>
               <option value="human">human</option>
             </select>
           </div>
+          {step.to === "human" && <AssignPersonField step={step} onChange={onChange} />}
           <div className="field">
             <label>Note</label>
             <input className="input" value={step.note ?? ""} onChange={(e) => onChange({ ...step, note: e.target.value })} />

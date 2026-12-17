@@ -10,6 +10,9 @@ import { ChainPanel } from "./ChainPanel";
 import { isLiveChainParent, noteLabelFor, noteRequiredFor, parentStoppedOnTask, waitEndsText } from "./chain";
 import { SelectTrigger } from "./SelectTrigger";
 import { TaskPeople } from "./TaskPeople";
+import { useRoster } from "./useRoster";
+import { assigneeLabel } from "./roster";
+import type { Roster } from "../domain/roster";
 
 interface StepLogEntry {
   stepId: string;
@@ -656,6 +659,46 @@ function PriorityControl({ task, onChanged }: { task: Task; onChanged: () => Pro
   );
 }
 
+/** Reassigns a task waiting on a human to a roster person, or back to nobody in particular. */
+function AssigneeControl({ task, roster, onChanged }: { task: Task; roster: Roster | null; onChanged: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function change(value: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.assignTask(task.id, value || null);
+      await onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <SelectTrigger
+        label="assign"
+        display={<span className="mono">{assigneeLabel(roster, task).replace("assigned to ", "").toUpperCase()}</span>}
+        value={task.assigneePersonId ?? ""}
+        onChange={(value) => void change(value)}
+        ariaLabel="Assign to"
+        disabled={busy || !roster}
+      >
+        <option value="">Unnamed human</option>
+        {roster?.people.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.displayName}
+          </option>
+        ))}
+      </SelectTrigger>
+      {error && <span className="text-muted" style={{ fontSize: 12 }}>{error}</span>}
+    </>
+  );
+}
+
 export function TaskDetail({
   task,
   allTasks,
@@ -673,6 +716,7 @@ export function TaskDetail({
   onOpenTask: (taskId: string) => void;
 }) {
   const [note, setNote] = useState("");
+  const roster = useRoster(5000);
   const noteRequired = noteRequiredFor(task, allTasks.find((t) => t.id === task.parentId));
   // The parent's Retry/Skip/Abandon act on this step; closing it here would be lost.
   const stoppedOnThis = parentStoppedOnTask(task, allTasks);
@@ -787,7 +831,13 @@ export function TaskDetail({
           <div className="meta">
             <span className="mono">{task.sourceId}</span>
             <span>·</span>
-            <span>{task.assignee ? `assigned to ${task.assignee}` : "unassigned"}</span>
+            <span>{assigneeLabel(roster, task)}</span>
+            {task.state === "assigned_human" && (
+              <>
+                <span>·</span>
+                <AssigneeControl task={task} roster={roster} onChanged={onChanged} />
+              </>
+            )}
             <span>·</span>
             <PriorityControl task={task} onChanged={onChanged} />
             {task.deadline && (

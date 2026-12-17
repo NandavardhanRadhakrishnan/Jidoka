@@ -7,7 +7,10 @@ import type { Rule } from "./domain/rule";
 import { resolvePriority, type Priority } from "./domain/priority";
 import { getTask, listTasks, updateTask, deleteTask, insertTask, listChildren } from "./repo/tasks";
 import { getItemRow, repointTask, rowForTaskKey } from "./repo/sourceItems";
-import { moveParticipants } from "./repo/participants";
+import { firstSourceAssigneePersonId, moveParticipants } from "./repo/participants";
+import { getPerson, listOrgs, listPeople } from "./repo/roster";
+import type { BuilderPerson } from "./rule/builder";
+import { RosterNotFoundError } from "./domain/roster";
 import { listAudit, recordAudit } from "./repo/audit";
 import { getResolvedIdentity } from "./repo/extensions";
 import {
@@ -218,7 +221,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
   const context = withUrgency(carried, result.urgency);
 
   if (outcome.kind === "not_relevant") {
-    const dismissed = updateTask(deps.db, task.id, { state: "dismissed", typeCandidates: null, deadline, context });
+    const dismissed = updateTask(deps.db, task.id, { state: "dismissed", assigneePersonId: null, typeCandidates: null, deadline, context });
     auditTriage(deps, dismissed, result);
     onChildSettled(deps, dismissed);
     // A reply that came in during triage may be what makes it relevant.
@@ -228,6 +231,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
   if (outcome.kind === "ambiguous") {
     const waiting = updateTask(deps.db, task.id, {
       state: "needs_type_confirmation",
+      assigneePersonId: null,
       typeCandidates: outcome.candidateTypeIds,
       deadline,
       context,
@@ -245,6 +249,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
       description: outcome.proposal.description,
     });
     const proposed = updateTask(deps.db, task.id, {
+      assigneePersonId: null,
       typeId: type.id,
       typeCandidates: null,
       state: "needs_onboarding",
@@ -258,6 +263,7 @@ async function applyTriageOutcome(deps: AppDeps, task: Task, result: TriageResul
 
   const matched = updateTask(deps.db, task.id, {
     typeId: outcome.typeId,
+    assigneePersonId: null,
     typeCandidates: null,
     deadline,
     context,
@@ -412,12 +418,47 @@ export async function runRuleForTask(
   const { chainProposal: _spent, ...ruleContext } = task.context;
   const running = updateTask(deps.db, task.id, {
     state: "processing",
+    assigneePersonId: null,
     context: { isFollowUp: "false", ...carryPendingChange(deps, task.id, ruleContext) },
   });
 
   return settleRun(deps, task, running, active, () =>
     runRule(executorDepsForRule(deps, active), active.definition, running),
   );
+}
+
+/**
+ * Who a human-assigned task is for: a person the source reports as the item's
+ * assignee wins; otherwise the rule's default, if that person is still on the
+ * roster; otherwise nobody in particular.
+ */
+function resolveAssigneePerson(deps: AppDeps, taskId: string, defaultPersonId: string | null): string | null {
+  const reported = firstSourceAssigneePersonId(deps.db, taskId);
+  if (reported) return reported;
+  return defaultPersonId && getPerson(deps.db, defaultPersonId) ? defaultPersonId : null;
+}
+
+/** The roster as the rule builder sees it: who an assign step may name. */
+export function builderPeople(deps: AppDeps): BuilderPerson[] {
+  const orgs = new Map(listOrgs(deps.db).map((o) => [o.id, o.name]));
+  return listPeople(deps.db).map((p) => ({ id: p.id, name: p.displayName, org: p.orgId ? (orgs.get(p.orgId) ?? null) : null }));
+}
+
+/** Hand-reassigns a task waiting on a human to a roster person, or to nobody. */
+export function assignTaskToPerson(deps: AppDeps, taskId: string, personId: string | null): Task {
+  const task = getTask(deps.db, taskId);
+  if (!task) throw new Error(`assignTaskToPerson: unknown task ${taskId}`);
+  if (task.state !== "assigned_human") throw new Error("task is not assigned to a human");
+  if (personId !== null && !getPerson(deps.db, personId)) throw new RosterNotFoundError(`unknown person ${personId}`);
+  const updated = updateTask(deps.db, taskId, { assigneePersonId: personId });
+  recordAudit(deps.db, {
+    kind: "assignee_set",
+    actor: "human",
+    taskId,
+    typeId: task.typeId,
+    data: { from: task.assigneePersonId, to: personId },
+  });
+  return updated;
 }
 
 /**
@@ -442,6 +483,7 @@ async function settleRun(
       const settled: Task = {
         ...task,
         assignee: suspension.assignee,
+        assigneePersonId: null,
         context: {
           ...carryPendingChange(deps, task.id, result.context),
           ruleLog: result.log,
@@ -482,6 +524,7 @@ async function settleRun(
           },
         },
         assignee: suspension.assignee,
+        assigneePersonId: null,
         state: "waiting",
       });
       insertWait(deps.db, { taskId: task.id, ruleId: active.id, suspended: suspension });
@@ -519,6 +562,8 @@ async function settleRun(
         ...(result.handoff ? { handoff: result.handoff } : {}),
       },
       assignee: result.assignee,
+      assigneePersonId:
+        result.assignee === "human" ? resolveAssigneePerson(deps, task.id, result.assigneePersonId ?? null) : null,
       state: result.assignee === "ai" ? "assigned_ai" : "assigned_human",
     });
     recordAudit(deps.db, {
@@ -1325,6 +1370,7 @@ export async function onboardType(
     tools: deps.mcp.listTools(),
     models: modelCatalog(deps.modelProvider),
     chainTypes: chainTypeInfo(deps),
+    people: builderPeople(deps),
     ...(active
       ? { previousRule: { definition: active.definition, hints: listHintsForRule(deps.db, active.id) } }
       : {}),
@@ -1359,6 +1405,7 @@ export async function draftChainRule(
     tools: deps.mcp.listTools(),
     models: modelCatalog(deps.modelProvider),
     chainTypes: chainTypeInfo(deps),
+    people: builderPeople(deps),
   });
 }
 
@@ -1763,6 +1810,7 @@ export async function onTaskChanged(deps: AppDeps, task: Task, newItems: SourceI
   const reopened = updateTask(deps.db, task.id, {
     state: "processing",
     assignee: null,
+    assigneePersonId: null,
     context: {
       ...restContext,
       isFollowUp: "true",
@@ -1863,7 +1911,11 @@ export async function skipOnboarding(deps: AppDeps, taskId: string): Promise<Tas
   const task = getTask(deps.db, taskId);
   if (!task) throw new Error(`skipOnboarding: unknown task ${taskId}`);
   recordAudit(deps.db, { kind: "onboarding_skipped", actor: "human", taskId, typeId: task.typeId, data: {} });
-  const skipped = updateTask(deps.db, taskId, { state: "assigned_human", assignee: "human" });
+  const skipped = updateTask(deps.db, taskId, {
+    state: "assigned_human",
+    assignee: "human",
+    assigneePersonId: firstSourceAssigneePersonId(deps.db, taskId),
+  });
   return drainQuietly(deps, skipped);
 }
 

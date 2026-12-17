@@ -93,3 +93,22 @@ test("a spawn step needs id, output and taskType", () => {
   const bad = RuleDefinitionSchema.safeParse({ steps: [{ id: "s", type: "spawn", output: "o" }] });
   expect(bad.success).toBe(false);
 });
+
+test("assign step accepts person for human and rejects it for ai", () => {
+  const ok = RuleDefinitionSchema.safeParse({
+    steps: [{ id: "s1", type: "assign", to: "human", person: "p-1" }],
+  });
+  expect(ok.success).toBe(true);
+  const bad = RuleDefinitionSchema.safeParse({
+    steps: [{ id: "s1", type: "assign", to: "ai", person: "p-1" }],
+  });
+  expect(bad.success).toBe(false);
+  expect(JSON.stringify(bad.error?.issues)).toContain("person can only be set when assigning to a human");
+});
+
+test("an assign step without person still parses", () => {
+  const parsed = RuleDefinitionSchema.parse({ steps: [{ id: "s1", type: "assign", to: "human" }] });
+  const step = parsed.steps[0];
+  if (step?.type !== "assign") throw new Error("expected an assign step");
+  expect(step.person).toBeUndefined();
+});

@@ -4,6 +4,9 @@ import { api, type TypeWithRules } from "./api";
 import { abandonConfirmText } from "./chain";
 import { LANES, filterByDateRange, groupByLane, STATE_LABEL, taskAge, daysUntil, deadlineUrgency, priorityBadge, readContextWait, waitDueLabel, readChainProgress, readChainStop, chainTag } from "./columns";
 import { matchesQuery } from "./search";
+import { useRoster } from "./useRoster";
+import { assigneeLabel } from "./roster";
+import type { Roster } from "../domain/roster";
 import { Icon, sourceIcon } from "./icons";
 
 function laneTone(lane: "needs" | "running" | "waiting" | "settled", failed: boolean): string {
@@ -22,8 +25,10 @@ function TaskCard({
   onConfirmType,
   onResolveDuplicate,
   onChanged,
+  roster,
 }: {
   task: Task;
+  roster: Roster | null;
   types: TypeWithRules[];
   allTasks: Task[];
   onOpen: () => void;
@@ -302,6 +307,12 @@ function TaskCard({
           </button>
         )}
 
+        {task.state === "assigned_human" && task.assigneePersonId && (
+          <span className="mono" style={{ fontSize: 12 }}>
+            {assigneeLabel(roster, task)}
+          </span>
+        )}
+
         {task.state === "assigned_human" && (
           <button className="btn btn-secondary" style={{ alignSelf: "flex-start", padding: "5px 10px", fontSize: 12 }} onClick={onOpen}>
             Pick up
@@ -406,6 +417,7 @@ export function Board({
   searchQuery: string;
 }) {
   const grouped = groupByLane(tasks);
+  const roster = useRoster(5000);
 
   return (
     <div className="board-lanes">
@@ -438,6 +450,7 @@ export function Board({
                   onConfirmType={(typeId) => onConfirmType(task.id, typeId)}
                   onResolveDuplicate={(isDuplicate) => onResolveDuplicate(task.id, isDuplicate)}
                   onChanged={onChanged}
+                  roster={roster}
                 />
               ))}
             </div>

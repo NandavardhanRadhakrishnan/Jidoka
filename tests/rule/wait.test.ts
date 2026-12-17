@@ -17,6 +17,7 @@ const task: Task = {
   typeCandidates: null,
   state: "processing",
   assignee: null,
+  assigneePersonId: null,
   deadline: null,
   priority: "normal",
   dedupCandidateId: null,

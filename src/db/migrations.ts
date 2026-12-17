@@ -192,4 +192,6 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE task_waits ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1`,
   `ALTER TABLE task_waits ADD COLUMN stopped_reason TEXT`,
   `CREATE INDEX IF NOT EXISTS task_waits_child ON task_waits (child_task_id)`,
+  // Named assignees: the roster person an assigned_human task is for.
+  `ALTER TABLE tasks ADD COLUMN assignee_person_id TEXT REFERENCES people(id) ON DELETE SET NULL`,
 ];
