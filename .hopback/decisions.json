@@ -52,6 +52,61 @@
       "decided_at": "2026-12-15T16:32:16.1608636Z",
       "source_session": "20261215T121932Z-a5158a",
       "recorded_by": "claude-code"
+    },
+    {
+      "id": "D-3",
+      "title": "Reply on a DONE chain parent",
+      "status": "decided",
+      "context": "Today a reply re-runs every step as new attempts.",
+      "decision": "No single rule: the right behaviour depends on the task type and what the reply pertains to. Current re-run-all behaviour stays until a per-type/per-reply mechanism is designed.",
+      "rationale": "Developer: depends on the type of task and what the reply pertains to.",
+      "created_at": "2026-12-16T17:53:57.7149663Z",
+      "decided_at": "2026-12-16T17:53:57.7149663Z",
+      "source_session": "20261216T174414Z-32727e",
+      "recorded_by": "claude-code"
+    },
+    {
+      "id": "D-4",
+      "title": "Reply on a stopped or waiting chain parent",
+      "status": "decided",
+      "context": "Reply is recorded (reopen_skipped) and dropped, not replayed after Retry or Skip.",
+      "decision": "Keep dropping (current behaviour).",
+      "rationale": "Developer chose to keep current behaviour.",
+      "created_at": "2026-12-16T17:53:57.7149663Z",
+      "decided_at": "2026-12-16T17:53:57.7149663Z",
+      "source_session": "20261216T174414Z-32727e",
+      "recorded_by": "claude-code"
+    },
+    {
+      "id": "D-5",
+      "title": "Merging INTO a running chain parent",
+      "status": "decided",
+      "context": "Currently allowed.",
+      "decision": "Allow (current behaviour).",
+      "rationale": "Developer chose to keep current behaviour.",
+      "created_at": "2026-12-16T17:53:57.7149663Z",
+      "decided_at": "2026-12-16T17:53:57.7149663Z",
+      "source_session": "20261216T174414Z-32727e",
+      "recorded_by": "claude-code"
+    },
+    {
+      "id": "D-6",
+      "title": "Should a source reassignment change the named assignee?",
+      "status": "open",
+      "context": "Source participant rows are append-only (INSERT OR IGNORE), and the first resolved source assignee wins. If a GitHub issue moves from Sam to Alex, the task stays with Sam until reassigned by hand. Spec wording ('first in source order') permits this.",
+      "options": [
+        {
+          "name": "Keep first-wins",
+          "tradeoffs": "simple, matches the spec; a stale name until someone reassigns by hand"
+        },
+        {
+          "name": "Latest-reported wins",
+          "tradeoffs": "task follows the source; needs ordering by last report or replacing source rows per item version"
+        }
+      ],
+      "created_at": "2026-12-17T15:13:18.0520893Z",
+      "source_session": "20261217T145938Z-6d50bd",
+      "recorded_by": "claude-code"
     }
   ]
 }

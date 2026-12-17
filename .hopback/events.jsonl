@@ -55,3 +55,18 @@
 {"id":"20261216T173944Z-40c5d9","ts":"2026-12-16T17:39:44.6464749Z","type":"task_updated","session":"20261216T134756Z-7ef87e","agent":"claude-code","data":{"changes":["status"],"task_id":"T-9"}}
 {"id":"20261216T173957Z-25d78b","ts":"2026-12-16T17:39:57.3565268Z","type":"state_updated","session":"20261216T134756Z-7ef87e","agent":"claude-code","data":{"revision":10}}
 {"id":"20261216T173957Z-fa3879","ts":"2026-12-16T17:39:57.4492875Z","type":"session_parked","session":"20261216T134756Z-7ef87e","agent":"claude-code","data":{"handoff":"sessions/20261216T134756Z-7ef87e.md"}}
+{"id":"20261216T174414Z-d4e7ca","ts":"2026-12-16T17:44:14.3255381Z","type":"session_started","session":"20261216T174414Z-32727e","agent":"claude-code","data":{"launched":true,"role":"concierge"}}
+{"id":"20261216T174526Z-6a8735","ts":"2026-12-16T17:45:26.1308021Z","type":"next_set","session":"20261216T174414Z-32727e","agent":"claude-code","data":{"task_id":"T-5"}}
+{"id":"20261216T175357Z-721bdb","ts":"2026-12-16T17:53:57.7149663Z","type":"decision_recorded","session":"20261216T174414Z-32727e","agent":"claude-code","data":{"decision_id":"D-3","status":"decided","title":"Reply on a DONE chain parent"}}
+{"id":"20261216T175357Z-e5ce1c","ts":"2026-12-16T17:53:57.7149663Z","type":"decision_recorded","session":"20261216T174414Z-32727e","agent":"claude-code","data":{"decision_id":"D-4","status":"decided","title":"Reply on a stopped or waiting chain parent"}}
+{"id":"20261216T175357Z-e74ba3","ts":"2026-12-16T17:53:57.7149663Z","type":"decision_recorded","session":"20261216T174414Z-32727e","agent":"claude-code","data":{"decision_id":"D-5","status":"decided","title":"Merging INTO a running chain parent"}}
+{"id":"20261216T175432Z-d789cd","ts":"2026-12-16T17:54:32.0952577Z","type":"session_completed","session":"20261216T174414Z-32727e","agent":"claude-code"}
+{"id":"20261216T175434Z-1212cd","ts":"2026-12-16T17:54:34.561043Z","type":"session_started","session":"20261216T175434Z-2e936f","agent":"claude-code","data":{"launched":true,"role":"build","task_id":"T-5"}}
+{"id":"20261216T175452Z-23f6d5","ts":"2026-12-16T17:54:52.2644148Z","type":"task_updated","session":"20261216T175434Z-2e936f","agent":"claude-code","data":{"changes":["status"],"task_id":"T-5"}}
+{"id":"20261217T145935Z-3d9d9e","ts":"2026-12-17T14:59:35.3947424Z","type":"session_ended_without_handoff","session":"20261216T175434Z-2e936f","agent":"claude-code"}
+{"id":"20261217T145938Z-b1e3f2","ts":"2026-12-17T14:59:38.213799Z","type":"session_started","session":"20261217T145938Z-6d50bd","agent":"claude-code","data":{"launched":true,"role":"build","task_id":"T-5"}}
+{"id":"20261217T151229Z-99fa1a","ts":"2026-12-17T15:12:29.2840194Z","type":"task_updated","session":"20261217T145938Z-6d50bd","agent":"claude-code","data":{"changes":["status"],"task_id":"T-5"}}
+{"id":"20261217T151229Z-69b5a2","ts":"2026-12-17T15:12:29.3514483Z","type":"next_set","session":"20261217T145938Z-6d50bd","agent":"claude-code","data":{"task_id":"T-8"}}
+{"id":"20261217T151318Z-e2c511","ts":"2026-12-17T15:13:18.0520893Z","type":"decision_recorded","session":"20261217T145938Z-6d50bd","agent":"claude-code","data":{"decision_id":"D-6","status":"open","title":"Should a source reassignment change the named assignee?"}}
+{"id":"20261217T151331Z-249af7","ts":"2026-12-17T15:13:31.0506021Z","type":"state_updated","session":"20261217T145938Z-6d50bd","agent":"claude-code","data":{"revision":13}}
+{"id":"20261217T151331Z-e1f0b1","ts":"2026-12-17T15:13:31.1261273Z","type":"session_parked","session":"20261217T145938Z-6d50bd","agent":"claude-code","data":{"handoff":"sessions/20261217T145938Z-6d50bd.md"}}
