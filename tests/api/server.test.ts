@@ -6,6 +6,7 @@ import { insertRule, activateRule } from "../../src/repo/rules";
 import { insertHint, listHintsForRule, listHintsForStep } from "../../src/repo/hints";
 import { createServer } from "../../src/api/server";
 import { listAudit } from "../../src/repo/audit";
+import { createPerson } from "../../src/repo/roster";
 import type { AppDeps } from "../../src/orchestrator";
 import type { AiProvider, ToolSpec } from "../../src/ai/provider";
 
@@ -1065,4 +1066,44 @@ test("PATCH /api/types/:id records what changed on the type", async () => {
     typeId: type.id,
     data: { changes: { name: { from: "Legal letter", to: "Legal notice" }, defaultPriority: { from: "normal", to: "high" } } },
   });
+});
+
+test("POST /api/tasks/:id/assignee sets and clears a person", async () => {
+  const { deps, fetch } = app();
+  const task = updateTask(deps.db, insertTask(deps.db, { sourceId: "s", externalId: "x", title: "t", body: "b" }).id, {
+    state: "assigned_human",
+    assignee: "human",
+  });
+  const person = createPerson(deps.db, { name: "Priya", orgId: null });
+  const post = (personId: unknown) =>
+    fetch(
+      new Request(`http://localhost/api/tasks/${task.id}/assignee`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ personId }),
+      }),
+    );
+  const set = (await (await post(person.id)).json()) as { task: { assigneePersonId: string | null } };
+  expect(set.task.assigneePersonId).toBe(person.id);
+  const cleared = (await (await post(null)).json()) as { task: { assigneePersonId: string | null } };
+  expect(cleared.task.assigneePersonId).toBeNull();
+  expect((await post(42)).status).toBe(400);
+});
+
+test("POST /api/tasks/:id/assignee 409s on a task that is not assigned_human and 404s on unknowns", async () => {
+  const { deps, fetch } = app();
+  const task = insertTask(deps.db, { sourceId: "s", externalId: "x", title: "t", body: "b" });
+  const person = createPerson(deps.db, { name: "Priya", orgId: null });
+  const post = (id: string, personId: string | null) =>
+    fetch(
+      new Request(`http://localhost/api/tasks/${id}/assignee`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ personId }),
+      }),
+    );
+  expect((await post(task.id, person.id)).status).toBe(409);
+  expect((await post("nope", person.id)).status).toBe(404);
+  updateTask(deps.db, task.id, { state: "assigned_human", assignee: "human" });
+  expect((await post(task.id, "ghost")).status).toBe(404);
 });

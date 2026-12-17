@@ -324,3 +324,34 @@ test("validateReferences without chainTypes does not check spawns", () => {
   const def = RuleDefinitionSchema.parse(JSON.parse(spawnReply("t-ghost")));
   expect(validateReferences(def, [], models)).toEqual([]);
 });
+
+test("validateReferences flags an assign person missing from the roster", () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [{ id: "s1", type: "assign", to: "human", person: "p-gone" }],
+  });
+  const problems = validateReferences(definition, [], [], undefined, [{ id: "p-1" }]);
+  expect(problems.join("\n")).toContain('unknown person "p-gone" in assign step s1');
+  expect(validateReferences(definition, [], [], undefined, [{ id: "p-gone" }])).toEqual([]);
+});
+
+test("validateReferences ignores assign person when no roster is passed", () => {
+  const definition = RuleDefinitionSchema.parse({
+    steps: [{ id: "s1", type: "assign", to: "human", person: "p-gone" }],
+  });
+  expect(validateReferences(definition, [], [])).toEqual([]);
+});
+
+test("the builder prompt lists roster people and the assign person field", async () => {
+  const provider = scripted([JSON.stringify({ steps: [{ id: "s1", type: "assign", to: "human", person: "p-1" }] })]);
+  const definition = await buildRule(provider, {
+    type: { id: "t", name: "Invoices", description: "d", examples: [], status: "active", defaultPriority: "normal", createdAt: "x", updatedAt: "x" },
+    description: "Send invoice queries to Priya",
+    tools: [],
+    models: [],
+    people: [{ id: "p-1", name: "Priya", org: "Supplier Ltd" }],
+  });
+  expect(provider.prompts[0]).toContain('"person"');
+  expect(provider.prompts[0]).toContain("p-1");
+  expect(provider.prompts[0]).toContain("Priya");
+  expect((definition.steps[0] as { person?: string }).person).toBe("p-1");
+});

@@ -8,7 +8,8 @@ import { resolvePriority, type Priority } from "./domain/priority";
 import { getTask, listTasks, updateTask, deleteTask, insertTask, listChildren } from "./repo/tasks";
 import { getItemRow, repointTask, rowForTaskKey } from "./repo/sourceItems";
 import { firstSourceAssigneePersonId, moveParticipants } from "./repo/participants";
-import { getPerson } from "./repo/roster";
+import { getPerson, listOrgs, listPeople } from "./repo/roster";
+import type { BuilderPerson } from "./rule/builder";
 import { RosterNotFoundError } from "./domain/roster";
 import { listAudit, recordAudit } from "./repo/audit";
 import { getResolvedIdentity } from "./repo/extensions";
@@ -431,6 +432,12 @@ function resolveAssigneePerson(deps: AppDeps, taskId: string, defaultPersonId: s
   const reported = firstSourceAssigneePersonId(deps.db, taskId);
   if (reported) return reported;
   return defaultPersonId && getPerson(deps.db, defaultPersonId) ? defaultPersonId : null;
+}
+
+/** The roster as the rule builder sees it: who an assign step may name. */
+export function builderPeople(deps: AppDeps): BuilderPerson[] {
+  const orgs = new Map(listOrgs(deps.db).map((o) => [o.id, o.name]));
+  return listPeople(deps.db).map((p) => ({ id: p.id, name: p.displayName, org: p.orgId ? (orgs.get(p.orgId) ?? null) : null }));
 }
 
 /** Hand-reassigns a task waiting on a human to a roster person, or to nobody. */
@@ -1357,6 +1364,7 @@ export async function onboardType(
     tools: deps.mcp.listTools(),
     models: modelCatalog(deps.modelProvider),
     chainTypes: chainTypeInfo(deps),
+    people: builderPeople(deps),
     ...(active
       ? { previousRule: { definition: active.definition, hints: listHintsForRule(deps.db, active.id) } }
       : {}),
@@ -1391,6 +1399,7 @@ export async function draftChainRule(
     tools: deps.mcp.listTools(),
     models: modelCatalog(deps.modelProvider),
     chainTypes: chainTypeInfo(deps),
+    people: builderPeople(deps),
   });
 }
 
