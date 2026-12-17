@@ -27,6 +27,8 @@ export interface Settings {
   terminalCommand?: string;
   /** Days to keep audit-log entries; 0 keeps them forever. */
   auditRetentionDays?: number;
+  /** Id of the active theme (bundled or user); absent means the default. */
+  activeThemeId?: string;
 }
 
 export const SettingsSchema = z.object({
@@ -53,4 +55,5 @@ export const SettingsSchema = z.object({
   pollIntervalMs: z.number().int().positive().optional(),
   terminalCommand: z.string().optional(),
   auditRetentionDays: z.number().int().min(0).optional(),
+  activeThemeId: z.string().min(1).optional(),
 });

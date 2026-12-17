@@ -1,0 +1,11 @@
+import { ThemeSchema, type Theme } from "../domain/theme";
+import modernist from "./modernist.json";
+
+// Static JSON imports are embedded by `bun build --compile`.
+export const DEFAULT_THEME_ID = "modernist";
+
+export const BUNDLED_THEMES: Theme[] = [ThemeSchema.parse(modernist)];
+
+export function getBundledTheme(id: string): Theme | undefined {
+  return BUNDLED_THEMES.find((t) => t.id === id);
+}
