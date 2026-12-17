@@ -35,9 +35,9 @@ Evidence: draft-then-human-approves is the default across surveyed products; onl
 
 Types are discovered one task at a time and the registry starts empty. Competitors cluster recent history up front (Front scans 10k conversations, Help Scout proposes 8–15 topics, UiPath shows 30 clusters) and ship template galleries. Setup cost is the biggest small-business adoption barrier in the research. Includes a starter list of common types (payment chase, quote request, status inquiry, meeting request, invoice to file). Open questions: sources only poll forward today, so history needs a backfill path in the source interface; clustering cost; reviewing ~20 proposed types at once.
 
-### 5. Named assignees — M
+### 5. Named assignees — built
 
-`assign` targets only "human"; in a small firm that means a specific person or an outside party (the accountant, a VA). The roster (people, orgs, identities) shipped; see `docs/superpowers/specs/2026-10-06-roster-design.md`. Remaining design question: how `assign` names someone from the roster.
+The `assign` step takes an optional roster `person` (human only); a source-reported `assignee` participant on the roster overrides it; the drawer can reassign by hand. Design: `docs/superpowers/specs/2026-12-16-named-assignees-design.md`. Deferred: org-only assignees (no named person), AI or free-text assignees ("pass this to Sam" in a body), notifying the assignee, filtering the board by person, reassigning a task that is `waiting`.
 
 ### 6. Per-type stats — S build, needs a UI design first
 
