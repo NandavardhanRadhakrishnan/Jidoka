@@ -1,0 +1,51 @@
+import { expect, test } from "bun:test";
+import { ThemeSchema, renderThemeCss, sanitizeTokens, validateTokenValue } from "../../src/domain/theme";
+
+test("a partial theme with only --color-accent is valid", () => {
+  const theme = { id: "x", name: "X", version: 1, tokens: { "--color-accent": "#00f" } };
+  expect(ThemeSchema.parse(theme).tokens).toEqual({ "--color-accent": "#00f" });
+  expect(sanitizeTokens(theme.tokens)).toEqual({ tokens: { "--color-accent": "#00f" }, ignored: [] });
+});
+
+test("hostile values are rejected", () => {
+  for (const bad of ["red; } body{display:none", "url(http://x)", "@import 'x'", "red}"]) {
+    expect(validateTokenValue("--color-accent", bad)).toBe(false);
+  }
+  expect(validateTokenValue("--color-accent", "color-mix(in srgb, #000 40%, transparent)")).toBe(true);
+  expect(validateTokenValue("--color-accent", "var(--color-neutral-500)")).toBe(true);
+});
+
+test("unknown tokens are ignored, not rejected", () => {
+  expect(sanitizeTokens({ "--nope": "1", "--radius-md": "6px" })).toEqual({
+    tokens: { "--radius-md": "6px" },
+    ignored: ["--nope"],
+  });
+});
+
+test("enum tokens only accept listed values", () => {
+  for (const ok of ["uppercase", "none", "capitalize", "lowercase"]) {
+    expect(validateTokenValue("--label-transform", ok)).toBe(true);
+  }
+  expect(validateTokenValue("--label-transform", "banana")).toBe(false);
+});
+
+test("renderThemeCss never emits a rejected value", () => {
+  const css = renderThemeCss({ "--color-accent": "red;}x{" });
+  expect(css).not.toContain("x{");
+  expect(css).not.toContain("--color-accent");
+});
+
+test("font tokens get the system fallback", () => {
+  expect(renderThemeCss({ "--font-body": '"Inter"' })).toContain("system-ui");
+});
+
+test("kind validation and length cap", () => {
+  expect(validateTokenValue("--radius-md", "6px")).toBe(true);
+  expect(validateTokenValue("--radius-md", "calc(1px + 2px)")).toBe(true);
+  expect(validateTokenValue("--radius-md", "six")).toBe(false);
+  expect(validateTokenValue("--density", "1.2")).toBe(true);
+  expect(validateTokenValue("--density", "a")).toBe(false);
+  expect(validateTokenValue("--weight-strong", "700")).toBe(true);
+  expect(validateTokenValue("--weight-strong", "750")).toBe(false);
+  expect(validateTokenValue("--color-bg", "#" + "a".repeat(300))).toBe(false);
+});
