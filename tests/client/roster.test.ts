@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test";
 import {
+  assigneeLabel,
   checkDomainLocally,
   checkIdentityLocally,
   guessOrgForIdentity,
@@ -87,4 +88,17 @@ test("checkIdentityLocally mirrors the server's messages", () => {
   });
   expect(checkIdentityLocally(roster, "p2", "ana")).toEqual({ error: "Use namespace:value, e.g. email:bob@acme.test" });
   expect(checkIdentityLocally(roster, "p2", "github:ana")).toEqual({ value: "github:ana" });
+});
+
+test("assigneeLabel names the person and their org, falling back gracefully", () => {
+  const priya = person("p-priya", "Priya", supplier.id, []);
+  const r: Roster = { orgs: [supplier], people: [priya, me] };
+  const none = { assignee: null, assigneePersonId: null } as const;
+  expect(assigneeLabel(r, none)).toBe("unassigned");
+  expect(assigneeLabel(r, { assignee: "ai", assigneePersonId: null })).toBe("assigned to ai");
+  expect(assigneeLabel(r, { assignee: "human", assigneePersonId: null })).toBe("assigned to human");
+  expect(assigneeLabel(r, { assignee: "human", assigneePersonId: priya.id })).toBe("assigned to Priya (Supplier Ltd)");
+  expect(assigneeLabel(r, { assignee: "human", assigneePersonId: me.id })).toBe("assigned to " + me.displayName);
+  expect(assigneeLabel(r, { assignee: "human", assigneePersonId: "gone" })).toBe("assigned to human");
+  expect(assigneeLabel(null, { assignee: "human", assigneePersonId: priya.id })).toBe("assigned to human");
 });

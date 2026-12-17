@@ -364,6 +364,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }).then((r) => r.effective),
+  assignTask: (taskId: string, personId: string | null) =>
+    json<{ task: Task }>(`/api/tasks/${taskId}/assignee`, {
+      method: "POST",
+      body: JSON.stringify({ personId }),
+    }).then((r) => r.task),
   roster: () => json<Roster>("/api/roster"),
   createOrg: (name: string) =>
     json<{ org: Org }>("/api/orgs", { method: "POST", body: JSON.stringify({ name }) }).then((r) => r.org),

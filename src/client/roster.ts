@@ -81,3 +81,16 @@ export function checkIdentityLocally(
   }
   return { value: identity };
 }
+
+/** "assigned to Priya (Supplier Ltd)" when a roster person owns the task, else the bare ai/human/unassigned. */
+export function assigneeLabel(
+  roster: Roster | null,
+  task: { assignee: "ai" | "human" | null; assigneePersonId: string | null },
+): string {
+  if (!task.assignee) return "unassigned";
+  if (task.assignee === "ai") return "assigned to ai";
+  const person = roster?.people.find((p) => p.id === task.assigneePersonId);
+  if (!person) return "assigned to human";
+  const org = roster?.orgs.find((o) => o.id === person.orgId);
+  return `assigned to ${person.displayName}${org ? ` (${org.name})` : ""}`;
+}
