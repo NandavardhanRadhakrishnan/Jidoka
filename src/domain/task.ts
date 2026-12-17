@@ -38,6 +38,8 @@ export interface Task {
   typeCandidates: string[] | null;
   state: TaskState;
   assignee: Assignee | null;
+  /** Roster person the task is assigned to; only meaningful when `assignee` is "human". */
+  assigneePersonId: string | null;
   /** yyyy-mm-dd, extracted from the source content by triage; null when none was mentioned. */
   deadline: string | null;
   /** Type default raised by triage's urgency signal, or set by hand (see context.priorityOverride). */
@@ -73,6 +75,7 @@ export interface TaskPatch {
   typeId?: string | null;
   typeCandidates?: string[] | null;
   assignee?: Assignee | null;
+  assigneePersonId?: string | null;
   deadline?: string | null;
   priority?: Priority;
   dedupCandidateId?: string | null;

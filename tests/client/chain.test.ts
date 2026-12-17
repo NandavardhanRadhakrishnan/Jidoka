@@ -17,6 +17,7 @@ function task(over: Partial<Task>): Task {
     typeCandidates: null,
     state: "assigned_human",
     assignee: "human",
+    assigneePersonId: null,
     deadline: null,
     priority: "normal",
     dedupCandidateId: null,

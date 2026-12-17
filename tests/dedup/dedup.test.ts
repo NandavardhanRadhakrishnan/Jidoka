@@ -25,6 +25,7 @@ function task(id: string, title: string, body = "…"): Task {
     typeCandidates: null,
     state: "ingested",
     assignee: null,
+    assigneePersonId: null,
     deadline: null,
     priority: "normal",
     dedupCandidateId: null,

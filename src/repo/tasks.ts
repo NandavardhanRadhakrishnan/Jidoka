@@ -14,6 +14,7 @@ interface Row {
   type_candidates: string | null;
   state: string;
   assignee: string | null;
+  assignee_person_id: string | null;
   deadline: string | null;
   priority: string;
   dedup_candidate_id: string | null;
@@ -40,6 +41,7 @@ function toTask(row: Row): Task {
       : null,
     state: row.state as Task["state"],
     assignee: row.assignee as Task["assignee"],
+    assigneePersonId: row.assignee_person_id,
     deadline: row.deadline,
     priority: row.priority as Task["priority"],
     dedupCandidateId: row.dedup_candidate_id,
@@ -117,7 +119,8 @@ export function updateTask(db: Database, id: string, patch: TaskPatch): Task {
   db.query(
     `UPDATE tasks SET state = ?, type_id = ?, type_candidates = ?, assignee = ?,
                       deadline = ?, priority = ?, dedup_candidate_id = ?, context = ?,
-                      title = ?, body = ?, url = ?, metadata = ?, chain_rule_id = ?, updated_at = ? WHERE id = ?`,
+                      title = ?, body = ?, url = ?, metadata = ?, chain_rule_id = ?,
+                      assignee_person_id = ?, updated_at = ? WHERE id = ?`,
   ).run(
     next.state,
     next.typeId,
@@ -132,6 +135,7 @@ export function updateTask(db: Database, id: string, patch: TaskPatch): Task {
     next.url,
     JSON.stringify(next.metadata),
     next.chainRuleId,
+    next.assigneePersonId,
     next.updatedAt,
     id,
   );
