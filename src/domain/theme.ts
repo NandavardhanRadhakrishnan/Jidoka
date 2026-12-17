@@ -116,10 +116,24 @@ const validateByKind = (def: TokenDef, v: string): boolean => {
   }
 };
 
+/** Parentheses must balance outside quotes and every quote must close. */
+function isBalanced(v: string): boolean {
+  let depth = 0;
+  let quote: string | null = null;
+  for (const ch of v) {
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")" && --depth < 0) return false;
+  }
+  return depth === 0 && quote === null;
+}
+
 export function validateTokenValue(name: string, value: string): boolean {
   if (!Object.hasOwn(TOKENS, name)) return false;
   if (typeof value !== "string" || value.trim() === "" || value.length > MAX_VALUE_LENGTH) return false;
-  if (FORBIDDEN.test(value)) return false;
+  if (FORBIDDEN.test(value) || value.includes("\\") || !isBalanced(value)) return false;
   return validateByKind(TOKENS[name]!, value.trim());
 }
 

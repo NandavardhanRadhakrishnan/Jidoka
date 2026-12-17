@@ -15,6 +15,21 @@ test("hostile values are rejected", () => {
   expect(validateTokenValue("--color-accent", "var(--color-neutral-500)")).toBe(true);
 });
 
+test("backslashes, unbalanced parens and unbalanced quotes are rejected for every kind", () => {
+  expect(validateTokenValue("--font-body", '"Inter')).toBe(false);
+  expect(validateTokenValue("--font-body", "'Inter")).toBe(false);
+  expect(validateTokenValue("--font-body", "Inter)")).toBe(false);
+  expect(validateTokenValue("--color-accent", "var(--x")).toBe(false);
+  expect(validateTokenValue("--color-accent", "\\75 rl(http://x)")).toBe(false);
+  expect(validateTokenValue("--shadow-sm", "0 0 1px red\\")).toBe(false);
+  expect(validateTokenValue("--font-body", '"Inter", system-ui')).toBe(true);
+  expect(validateTokenValue("--font-body", `"It's", system-ui`)).toBe(true);
+  expect(validateTokenValue("--radius-md", "calc(1px + (2px * 3))")).toBe(true);
+  expect(validateTokenValue("--color-accent", "color-mix(in srgb, #000 40%, transparent)")).toBe(true);
+  const css = renderThemeCss({ "--font-body": '"Inter', "--color-accent": "var(--x", "--radius-md": "4px" });
+  expect(css).toBe(":root{--radius-md:4px}");
+});
+
 test("unknown tokens are ignored, not rejected", () => {
   expect(sanitizeTokens({ "--nope": "1", "--radius-md": "6px" })).toEqual({
     tokens: { "--radius-md": "6px" },

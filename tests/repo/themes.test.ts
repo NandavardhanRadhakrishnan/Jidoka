@@ -29,6 +29,17 @@ test("saves, lists, reads and deletes a user theme", () => {
   expect(listUserThemes(db)).toEqual([]);
 });
 
+test("corrupt stored rows are skipped by list and null from get", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  saveUserTheme(db, { id: "ok", name: "Ok", version: 1, tokens: {} });
+  db.query("INSERT INTO themes (id, name, data) VALUES ('bad', 'Bad', 'not json')").run();
+  db.query("INSERT INTO themes (id, name, data) VALUES ('bad2', 'Bad2', '{\"version\":2}')").run();
+  expect(listUserThemes(db).map((t) => t.id)).toEqual(["ok"]);
+  expect(getUserTheme(db, "bad")).toBeNull();
+  expect(getUserTheme(db, "bad2")).toBeNull();
+});
+
 test("saving the same id replaces the theme", () => {
   const db = freshDb();
   saveUserTheme(db, theme("t1", "One", "#111111"));

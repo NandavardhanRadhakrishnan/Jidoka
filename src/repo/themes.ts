@@ -7,13 +7,19 @@ interface ThemeRow {
   data: string;
 }
 
-function fromRow(row: ThemeRow): Theme {
-  return ThemeSchema.parse({ id: row.id, name: row.name, ...JSON.parse(row.data) });
+/** A row that no longer parses (hand-edited DB) is treated as absent. */
+function fromRow(row: ThemeRow): Theme | null {
+  try {
+    const parsed = ThemeSchema.safeParse({ id: row.id, name: row.name, ...JSON.parse(row.data) });
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export function listUserThemes(db: Database): Theme[] {
   const rows = db.query("SELECT id, name, data FROM themes ORDER BY name, id").all() as ThemeRow[];
-  return rows.map(fromRow);
+  return rows.map(fromRow).filter((t): t is Theme => t !== null);
 }
 
 export function getUserTheme(db: Database, id: string): Theme | null {
