@@ -9,7 +9,7 @@ import { spawnableTypes, earlierSpawnOutputs } from "./chain";
 
 let nextId = 1;
 /** Class carrying a step kind's chip colours (see .kind-chip in modernist.css). */
-function kindClass(kind: string): string {
+export function kindClass(kind: string): string {
   return kind === "assign" || kind === "agent" || kind === "mcp_tool" ? `kind-${kind}` : "kind-default";
 }
 

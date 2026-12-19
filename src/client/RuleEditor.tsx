@@ -216,7 +216,7 @@ export function RuleEditor({
   const newStepOptions = definition ? promptCapableSteps(definition.steps) : [];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
+    <div className="stack-3">
       <div className="field">
         <label>How should tasks of this type be handled?</label>
         <textarea
@@ -227,7 +227,7 @@ export function RuleEditor({
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
-      <button className="btn btn-primary" style={{ alignSelf: "flex-start" }} disabled={busy || !description.trim()} onClick={regenerate}>
+      <button className="btn btn-primary self-start" disabled={busy || !description.trim()} onClick={regenerate}>
         {busy ? "Building…" : definition ? "Regenerate" : "Build rule"}
       </button>
 
@@ -235,9 +235,9 @@ export function RuleEditor({
 
       {definition && (
         <>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <h6 style={{ margin: 0 }}>Steps</h6>
-            <div className="seg" style={{ marginLeft: "auto" }}>
+          <div className="row-gap-3">
+            <h6 className="flush">Steps</h6>
+            <div className="seg push-end">
               <button className={`seg-opt ${view === "flow" ? "active" : ""}`} onClick={() => setView("flow")}>
                 Flowchart
               </button>
@@ -254,21 +254,20 @@ export function RuleEditor({
           )}
 
           {ruleIdForHints && hints.length > 0 && (
-            <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <h6 style={{ margin: 0, fontSize: 13, color: "var(--color-neutral-800)" }}>Hints</h6>
+            <section className="stack-2">
+              <h6 className="flush text-ink">Hints</h6>
               {[...hintsByStep.entries()].map(([stepId, group]) => (
                 <div key={stepId}>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--color-neutral-700)" }}>
+                  <span className="mono text-xs text-soft">
                     {stepOutputLabel(definition.steps, stepId)}
                   </span>
-                  <ul style={{ margin: "4px 0 0", paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
+                  <ul className="step-hint-list">
                     {group.map((hint) => (
-                      <li key={hint.id} style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13 }}>
+                      <li key={hint.id} className="row-gap-2 text-md" style={{ alignItems: "flex-start" }}>
                         <span style={{ flex: 1 }}>{hint.text}</span>
                         <button
                           type="button"
-                          className="btn btn-ghost"
-                          style={{ fontSize: 11, padding: 0 }}
+                          className="btn btn-ghost btn-compact"
                           disabled={busy}
                           onClick={() =>
                             void (async () => {
@@ -288,24 +287,16 @@ export function RuleEditor({
           )}
 
           {reconciliation && definition && (
-            <section
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 8,
-                padding: "var(--space-2)",
-                border: "1px solid var(--color-neutral-400)",
-              }}
-            >
-              <h6 style={{ margin: 0, fontSize: 13 }}>Carry hints to this version?</h6>
-              <p className="text-muted" style={{ margin: 0, fontSize: 12 }}>
+            <section className="reconcile-box">
+              <h6 className="flush">Carry hints to this version?</h6>
+              <p className="text-muted flush text-sm">
                 The previous active rule had saved hints. Point each one at a step in this draft, or leave it behind.
               </p>
               {reconciliation.hints.map((hint) => (
-                <div key={hint.id} style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
+                <div key={hint.id} className="stack-1 text-md">
                   <span>
                     {hint.text}
-                    <span className="text-muted" style={{ fontSize: 11 }}>
+                    <span className="text-muted text-xs">
                       {" "}
                       (was on {stepOutputLabel(reconciliation.oldDefinition.steps, hint.stepId)})
                     </span>
@@ -329,11 +320,11 @@ export function RuleEditor({
                   </select>
                 </div>
               ))}
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="row-gap-2">
                 <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void confirmReconciliation()}>
                   Confirm
                 </button>
-                <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: 0 }} disabled={busy} onClick={() => setReconciliation(null)}>
+                <button type="button" className="btn btn-ghost btn-compact" disabled={busy} onClick={() => setReconciliation(null)}>
                   Skip
                 </button>
               </div>
@@ -342,23 +333,22 @@ export function RuleEditor({
 
           {draftId && writeTools.length > 0 && (
             <label
-              className="field"
-              style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}
+              className="field row-gap-2"
+              style={{ flexDirection: "row", alignItems: "flex-start", cursor: "pointer" }}
             >
               <input
                 type="checkbox"
                 checked={ackWriteTools}
                 onChange={(e) => setAckWriteTools(e.target.checked)}
-                style={{ marginTop: 3 }}
+                className="ack-checkbox"
               />
-              <span style={{ fontSize: 13 }}>
+              <span className="text-md">
                 I&apos;ve reviewed the write actions this rule can take:
-                <span style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                <span className="flow-step-tools">
                   {writeTools.map((name) => (
                     <span
                       key={name}
-                      className="tag tag-outline mono"
-                      style={{ fontSize: 10, display: "inline-flex", alignItems: "center", gap: 4 }}
+                      className="tag tag-outline mono tag-compact"
                     >
                       {splitToolName(name).tool}
                       <span className="perm-badge perm-write">write</span>
@@ -382,7 +372,7 @@ export function RuleEditor({
             />
           )}
 
-          <div style={{ display: "flex", gap: 8 }}>
+          <div className="row-gap-2">
             {onSaveChoice && hasSpawnStep(definition) ? (
               <button className="btn btn-primary" disabled={busy} onClick={() => setChoosing(true)}>
                 Save…

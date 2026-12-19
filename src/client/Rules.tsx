@@ -59,8 +59,7 @@ function MergeTypeControl({
   if (!open) {
     return (
       <button
-        className="btn btn-ghost"
-        style={{ fontSize: 11, padding: 0 }}
+        className="btn btn-ghost btn-compact"
         disabled={others.length === 0}
         title={others.length === 0 ? "No other type to merge into" : undefined}
         onClick={() => setOpen(true)}
@@ -71,9 +70,9 @@ function MergeTypeControl({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
-      <div className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <label style={{ margin: 0 }}>Merge &ldquo;{type.name}&rdquo; into</label>
+    <div className="stack-2" style={{ alignItems: "flex-start" }}>
+      <div className="field row-gap-2" style={{ flexDirection: "row" }}>
+        <label className="flush">Merge &ldquo;{type.name}&rdquo; into</label>
         <select
           className="input"
           autoFocus
@@ -92,7 +91,7 @@ function MergeTypeControl({
           ))}
         </select>
       </div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <div className="row-gap-2">
         {!confirming ? (
           <button className="btn btn-secondary" disabled={!target || busy} onClick={() => setConfirming(true)}>
             Merge…
@@ -102,12 +101,12 @@ function MergeTypeControl({
             {busy ? "Merging…" : "Confirm merge — this can't be undone"}
           </button>
         )}
-        <button className="btn btn-ghost" style={{ fontSize: 11, padding: 0 }} disabled={busy} onClick={reset}>
+        <button className="btn btn-ghost btn-compact" disabled={busy} onClick={reset}>
           Cancel
         </button>
       </div>
       {error && (
-        <p className="error-text" style={{ margin: 0 }}>
+        <p className="error-text flush">
           {error}
         </p>
       )}
@@ -157,7 +156,7 @@ export function Rules() {
 
   if (types.length === 0) {
     return (
-      <div style={{ padding: 20 }}>
+      <div className="types-empty">
         <p className="text-muted">No task types yet.</p>
       </div>
     );
@@ -172,9 +171,9 @@ export function Rules() {
             className={`type-row ${type.id === selected?.id ? "on" : ""}`}
             onClick={() => setSelectedId(type.id)}
           >
-            <span style={{ display: "flex", alignItems: "center", gap: 8, width: "100%" }}>
+            <span className="row-gap-2" style={{ width: "100%" }}>
               <span className="name">{type.name}</span>
-              <span className="mono rule-status" style={{ color: type.activeRuleId ? "var(--color-neutral-600)" : "var(--color-accent)" }}>
+              <span className={`mono rule-status ${type.activeRuleId ? "has-rule" : "no-rule"}`}>
                 {statusOf(type)}
               </span>
             </span>
@@ -186,7 +185,7 @@ export function Rules() {
       {selected && (
         <div className="type-detail">
           <div className="type-detail-head">
-            <h4 style={{ margin: 0 }}>{selected.name}</h4>
+            <h4 className="flush">{selected.name}</h4>
             <span className="tag tag-accent">{statusOf(selected)}</span>
             <span className="head-actions">
               <SelectTrigger
@@ -217,7 +216,7 @@ export function Rules() {
           {selected.examples.length > 0 && (
             <div className="type-examples">
               {selected.examples.map((ex, i) => (
-                <span key={i} className="tag tag-neutral" style={{ fontSize: 11 }}>
+                <span key={i} className="tag tag-neutral">
                   {ex}
                 </span>
               ))}

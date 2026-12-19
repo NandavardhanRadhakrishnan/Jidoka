@@ -255,7 +255,8 @@ textarea.input { min-height: 90px; resize: vertical; }
 /* — board — */
 .board-lanes { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); align-items: stretch; height: 100%; min-height: 0; }
 .board-lane { border-right: var(--border-width) solid var(--color-divider); padding: 0 var(--space-4) calc(var(--space-8) * 1.5); min-width: 0; overflow-y: auto; min-height: 0; }
-.board-lane-head { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-4) 0 var(--space-2); border-bottom: calc(var(--border-width) * 2) solid; position: sticky; top: 0; background: var(--color-bg); z-index: 1; }
+.board-lane-head { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-4) 0 var(--space-2); border-bottom: calc(var(--border-width) * 2) solid var(--tone); position: sticky; top: 0; background: var(--color-bg); z-index: 1; }
+.board-lane-head .name, .board-lane-head .count { color: var(--tone); }
 .board-lane-head .name { font-family: var(--label-font); font-weight: var(--label-weight); font-size: var(--text-md); letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
 .board-lane-head .sub { margin-left: auto; font-size: var(--text-xs); color: var(--color-neutral-600); }
 .header-search { width: 220px; min-height: 32px; margin-left: auto; }
@@ -275,11 +276,12 @@ textarea.input { min-height: 90px; resize: vertical; }
 .date-input-overlay { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .board-cards { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
 .task-card { background: var(--color-surface); border: var(--border-width) solid var(--color-divider); display: flex; min-width: 0; }
-.task-card .gutter { width: 4px; flex: none; }
+.task-card .gutter { width: 4px; flex: none; background: var(--tone); }
 .task-card .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-3); }
 .task-card .top-row { display: flex; align-items: center; gap: var(--space-2); }
-.task-card .state-label { font-size: var(--text-2xs); letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
-.task-card .age { margin-left: auto; font-size: var(--text-xs); }
+.task-card .state-label { color: var(--tone); font-size: var(--text-2xs); letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
+.task-card .age { margin-left: auto; font-size: var(--text-xs); color: var(--color-neutral-600); }
+.task-card .meta-row .source { margin-right: var(--space-1); }
 .task-card .title-btn { text-align: left; background: none; border: 0; padding: 0; cursor: pointer; font-family: var(--font-heading); font-weight: var(--weight-strong); font-size: var(--text-base); line-height: 1.25; color: var(--color-text); }
 .task-card .title-btn:hover { color: var(--color-accent-700); }
 .task-card .meta-row { display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); color: var(--color-neutral-700); flex-wrap: wrap; }
@@ -301,6 +303,9 @@ textarea.input { min-height: 90px; resize: vertical; }
 .type-row.on { border-left-color: var(--color-accent); background: var(--color-surface); }
 .type-row .name { font-family: var(--font-heading); font-weight: var(--weight-strong); font-size: var(--text-base); }
 .type-row .rule-status { margin-left: auto; font-size: var(--text-2xs); }
+.type-row .rule-status.has-rule { color: var(--color-neutral-600); }
+.type-row .rule-status.no-rule { color: var(--color-accent); }
+.types-empty { padding: var(--space-5); }
 .type-row .desc { font-size: var(--text-sm); color: var(--color-neutral-700); line-height: 1.4; }
 .type-detail { padding: var(--space-5) var(--space-5) calc(var(--space-8) * 1.5); min-width: 0; overflow-y: auto; min-height: 0; }
 .type-detail-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-2); }
@@ -324,6 +329,10 @@ textarea.input { min-height: 90px; resize: vertical; }
 .flow-case-label { font-size: var(--text-xs); padding: var(--space-1) var(--space-2); align-self: flex-start; }
 .flow-case-step { text-align: left; border: var(--border-width) solid var(--color-divider); background: var(--color-surface); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); cursor: pointer; width: 100%; }
 .flow-case-step:hover { border-color: var(--color-accent); }
+.flow-case-step .case-kind { font-size: var(--text-2xs); letter-spacing: var(--label-tracking); }
+.flow-case-step .case-title { font-family: var(--font-heading); font-weight: var(--weight-strong); font-size: var(--text-md); }
+.flow-case-step .case-detail { font-size: var(--text-xs); color: var(--color-neutral-700); line-height: 1.4; }
+.flow-case-step .kind-chip { align-self: flex-start; font-size: var(--text-2xs); padding: calc(var(--space-1) / 4) var(--space-1); }
 
 .panes { display: grid; grid-template-columns: 260px minmax(0, 1fr); border: var(--border-width) solid var(--color-divider); max-width: 900px; }
 .pane-list { border-right: var(--border-width) solid var(--color-divider); }
@@ -775,3 +784,17 @@ textarea.input { min-height: 90px; resize: vertical; }
 .kind-agent { background: var(--color-neutral-900); color: var(--color-bg); }
 .kind-mcp_tool { background: var(--color-neutral-300); color: var(--color-neutral-900); }
 .kind-default { background: var(--color-neutral-200); color: var(--color-neutral-900); }
+
+/* Lane tone: sets --tone for a task card (gutter, state label) and a lane head. */
+.lane-tone-attention { --tone: var(--color-accent); }
+.lane-tone-failed { --tone: var(--color-accent-800); }
+.lane-tone-active { --tone: var(--color-neutral-800); }
+.lane-tone-settled { --tone: var(--color-neutral-500); }
+
+.self-start { align-self: flex-start; }
+.tag-compact { font-size: var(--text-2xs); gap: var(--space-1); }
+
+/* Rule editor: saved hints and the carry-hints reconciliation box. */
+.step-hint-list { margin: var(--space-1) 0 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-1); }
+.reconcile-box { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); border: var(--border-width) solid var(--color-neutral-400); }
+.ack-checkbox { margin-top: var(--space-1); }
