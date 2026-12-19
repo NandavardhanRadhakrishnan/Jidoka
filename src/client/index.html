@@ -5,6 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Jidoka</title>
     <link rel="stylesheet" href="./modernist.css" />
+    <script>
+      // Active theme as a parser-inserted (render-blocking) stylesheet, so the first
+      // paint is already themed. Written from script because Bun's HTML bundler
+      // cannot resolve an absolute /api/theme.css <link>. A hung request is dropped
+      // after 3s so the app still renders on modernist.css. themeCss.ts later
+      // swaps this element for <style id="theme-css"> on theme changes.
+      document.write('<link rel="stylesheet" id="theme-css" href="/api/theme.css">');
+      setTimeout(function () {
+        var link = document.getElementById("theme-css");
+        if (link && link.tagName === "LINK" && !link.sheet) link.remove();
+      }, 3000);
+    </script>
   </head>
   <body>
     <div id="root"></div>

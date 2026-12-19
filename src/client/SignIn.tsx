@@ -26,20 +26,19 @@ export function SignIn({ onClose }: { onClose: () => void }) {
       <div className="dialog" style={{ width: "min(460px, 100%)" }}>
         <span className="dialog-title">Connect an account</span>
         <p className="dialog-body">Authorization code + PKCE. Tokens stay in this machine's database and refresh themselves.</p>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <div className="stack-2">
           {providers.length === 0 && <p className="text-muted">No providers configured.</p>}
           {providers.map((provider) => (
-            <div key={provider.id} style={{ display: "flex", alignItems: "center", gap: 10, border: "1px solid var(--color-divider)", padding: "10px 12px", background: "var(--color-bg)" }}>
-              <span style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 }}>
-                <span style={{ fontFamily: "var(--font-heading)", fontWeight: 800, fontSize: 14 }}>{provider.id}</span>
-                <span className="mono" style={{ fontSize: 10.5, color: provider.connected && !provider.expired ? "var(--color-neutral-700)" : "var(--color-accent)" }}>
+            <div key={provider.id} className="provider-row">
+              <span className="provider-text">
+                <span className="provider-name">{provider.id}</span>
+                <span className={`mono provider-status${provider.connected && !provider.expired ? "" : " is-warn"}`}>
                   {provider.connected ? (provider.expired ? "expired" : "connected") : "not connected"}
                 </span>
               </span>
               {provider.connected ? (
                 <button
-                  className="btn btn-secondary"
-                  style={{ padding: "5px 11px", fontSize: 12 }}
+                  className="btn btn-secondary btn-sm"
                   onClick={async () => {
                     await api.signOut(provider.id);
                     await refresh();
@@ -48,7 +47,7 @@ export function SignIn({ onClose }: { onClose: () => void }) {
                   Sign out
                 </button>
               ) : (
-                <a className="btn btn-primary" style={{ padding: "5px 11px", fontSize: 12 }} href={`/api/auth/${provider.id}/start`}>
+                <a className="btn btn-primary btn-sm" href={`/api/auth/${provider.id}/start`}>
                   Sign in
                 </a>
               )}

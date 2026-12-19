@@ -208,6 +208,28 @@ To drive the whole flow by hand — inject, triage, onboard, activate — see
 [`docs/postman/jidoka.postman_collection.json`](docs/postman/jidoka.postman_collection.json)
 into Postman (it passes ids between requests for you).
 
+## Themes
+
+A theme is a JSON file, `{ "id"?: string, "name": string, "version": 1, "tokens": { ... } }`, where `tokens` maps CSS-variable names (e.g. `--color-accent`) to values. A partial theme is fine: tokens a theme leaves out fall back to the Modernist defaults, and unknown token names are ignored.
+
+Three themes are bundled: **Modernist** (the default), **Rounded Soft** and **Dark Dense**. Switch themes in Settings → Appearance. There you can also import a theme from a JSON file, export one, duplicate a theme to customise it, and edit a custom theme's tokens in the token editor. Bundled themes are read-only; duplicate one to change it.
+
+Token values are validated per token kind. Every value is rejected if it contains `url(`, `;`, `{` or `}`, `@import`, `<`, `/*`, a backslash, or unbalanced parentheses or quotes. `var()`, `calc()` and `color-mix()` are allowed where the token kind accepts them. Invalid tokens are dropped and reported as ignored.
+
+Fonts: only Archivo is bundled. A theme can name other font families, but nothing loads them, so they render only if installed on the machine.
+
+The token registry (names, kinds, validation) lives in `src/domain/theme.ts`; the default values are the `:root` block in `src/client/modernist.css`.
+
+API:
+
+- `GET /api/themes` lists bundled and saved themes plus the active id.
+- `GET /api/theme.css` returns the active theme as CSS.
+- `PUT /api/themes/active` with `{ "id" }` switches the active theme.
+- `POST /api/themes` creates a theme (import or duplicate).
+- `PUT /api/themes/:id` edits a saved theme; `DELETE /api/themes/:id` removes one. Bundled themes (403) and the active theme (409, on delete) are refused.
+
+To add a bundled theme, put a JSON file in `src/themes/` and register it in `src/themes/index.ts`.
+
 ## Configuration
 
 Settings saved through the Settings panel in the UI override the matching

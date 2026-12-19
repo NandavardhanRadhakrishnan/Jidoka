@@ -112,7 +112,7 @@ function SeveralSteps({ onCreated, onClose, modeSwitch }: { onCreated: () => Pro
 
         {definition && stage === "edit" && (
           <>
-            <h6 style={{ margin: 0 }}>Steps</h6>
+            <h6 className="flush">Steps</h6>
             <StepList steps={definition.steps} onChange={(steps) => setDefinition({ ...definition, steps })} ctx={{ models, tools, types }} />
           </>
         )}

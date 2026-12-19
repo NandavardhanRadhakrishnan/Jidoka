@@ -45,7 +45,7 @@ export function Handoff({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+    <div className="stack-2">
       {targets.map((target, index) =>
         target.kind === "draft" && target.send ? (
           <SendableDraft
@@ -68,18 +68,18 @@ export function Handoff({
           )}
 
           {target.kind === "draft" && (
-            <button className="btn btn-ghost" style={{ padding: 0, fontSize: 11 }} onClick={() => void copy(target.content, target.label)}>
+            <button className="btn btn-ghost btn-compact" onClick={() => void copy(target.content, target.label)}>
               copy
             </button>
           )}
 
           {target.kind === "command" && (
-            <span style={{ display: "flex", gap: 10 }}>
-              <button className="btn btn-ghost" style={{ padding: 0, fontSize: 11 }} onClick={() => void copy(target.command, "command")}>
+            <span className="row-gap-3">
+              <button className="btn btn-ghost btn-compact" onClick={() => void copy(target.command, "command")}>
                 copy
               </button>
               {canLaunchTerminal && (
-                <button className="btn btn-ghost" style={{ padding: 0, fontSize: 11 }} onClick={() => void launch(target.label)}>
+                <button className="btn btn-ghost btn-compact" onClick={() => void launch(target.label)}>
                   open in terminal
                 </button>
               )}
@@ -89,7 +89,7 @@ export function Handoff({
         ),
       )}
       {status && (
-        <p className="mono" style={{ fontSize: 11, color: "var(--color-neutral-700)", margin: 0 }}>
+        <p className="mono text-xs text-soft flush">
           {status}
         </p>
       )}
@@ -180,10 +180,10 @@ function SendableDraft({
 
   return (
     <div className="handoff-target" style={{ flexDirection: "column", alignItems: "stretch" }}>
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="row-gap-2">
         <span className="kind">draft</span>
         <span style={{ flex: 1, minWidth: 0 }}>{target.label}</span>
-        <span className="mono" style={{ fontSize: 11 }}>
+        <span className="mono text-xs">
           {send.status === "sent" ? `sent ${send.sentAt ?? ""}` : send.status === "sending" ? "sending…" : send.status === "failed" ? "failed" : "ready to send"}
         </span>
       </div>
@@ -198,10 +198,10 @@ function SendableDraft({
         }}
       />
       {confirming && !locked && (
-        <div className="mono" style={{ fontSize: 11, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div className="mono text-xs stack-2">
           <span>This will run {send.server}__{send.tool} with:</span>
-          <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify(send.input, null, 2)}</pre>
-          <span style={{ display: "flex", gap: 8 }}>
+          <pre className="flush" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(send.input, null, 2)}</pre>
+          <span className="row-gap-2">
             <button className="btn btn-primary" disabled={busy} onClick={() => void confirmSend()}>
               Confirm send
             </button>
@@ -212,7 +212,7 @@ function SendableDraft({
         </div>
       )}
       {!confirming && !locked && (
-        <span style={{ display: "flex", gap: 8 }}>
+        <span className="row-gap-2">
           <button className="btn btn-primary" disabled={busy} onClick={() => void review()}>
             Send
           </button>

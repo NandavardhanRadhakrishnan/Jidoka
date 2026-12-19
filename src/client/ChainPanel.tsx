@@ -78,13 +78,13 @@ function SaveAsType({ taskId, onSaved }: { taskId: string; onSaved: () => void }
         </>
       )}
       {required && (
-        <label className="field" style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
-          <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} style={{ marginTop: 3 }} />
-          <span style={{ fontSize: 13 }}>
+        <label className="field ack-label">
+          <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} className="ack-checkbox" />
+          <span className="text-md">
             I&apos;ve reviewed the write actions this rule can take:
-            <span style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+            <span className="ack-tools">
               {required.map((tool) => (
-                <span key={tool} className="tag tag-outline mono" style={{ fontSize: 10, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <span key={tool} className="tag tag-outline mono tag-compact">
                   {splitToolName(tool).tool}
                   <span className="perm-badge perm-write">write</span>
                 </span>
@@ -94,7 +94,7 @@ function SaveAsType({ taskId, onSaved }: { taskId: string; onSaved: () => void }
         </label>
       )}
       {error && <div className="chain-stop-reason">{error}</div>}
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="action-row">
         <button className="btn btn-primary" disabled={busy || !ready || (required !== null && !acknowledged)} onClick={() => void save()}>
           {busy ? "Saving…" : "Save"}
         </button>
@@ -199,7 +199,7 @@ export function ChainPanel({
             <div className="triage">
               <div className="triage-why">This chain stopped</div>
               <div className="chain-stop-reason">{view.stop.reason}</div>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="action-row">
                 <button className="btn btn-primary" disabled={busy} onClick={() => void run(() => api.chainRetry(task.id))}>
                   Retry
                 </button>

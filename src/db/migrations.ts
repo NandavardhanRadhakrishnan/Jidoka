@@ -194,4 +194,5 @@ export const MIGRATIONS: string[] = [
   `CREATE INDEX IF NOT EXISTS task_waits_child ON task_waits (child_task_id)`,
   // Named assignees: the roster person an assigned_human task is for.
   `ALTER TABLE tasks ADD COLUMN assignee_person_id TEXT REFERENCES people(id) ON DELETE SET NULL`,
+  `CREATE TABLE IF NOT EXISTS themes (id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL)`,
 ];

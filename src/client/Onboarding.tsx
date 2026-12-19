@@ -32,7 +32,7 @@ export function Onboarding({
   }
 
   return (
-    <div style={{ padding: "20px 24px 56px", maxWidth: 980 }}>
+    <div className="page-screen">
       <div className="wizard-steps">
         {STEPS.map((label, i) => (
           <div key={label} className={`wizard-step ${step === i + 1 ? "on" : ""}`}>
@@ -44,7 +44,7 @@ export function Onboarding({
 
       {step === 1 && (
         <div>
-          <h4 style={{ fontSize: 22, marginBottom: 6 }}>New task type: {type.name}</h4>
+          <h4>New task type: {type.name}</h4>
           <p className="text-muted" style={{ maxWidth: "64ch" }}>
             First task: {task.title}. Check the name and description below — they are what every future task gets
             classified against.
@@ -61,7 +61,7 @@ export function Onboarding({
               onDismissed={() => setProposalGone(true)}
             />
           )}
-          <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 560, marginTop: 16 }}>
+          <div className="stack-3 onboarding-form">
             <div className="field">
               <label>Type name</label>
               <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
@@ -76,7 +76,7 @@ export function Onboarding({
 
       {step === 2 && (
         <div style={{ maxWidth: 900 }}>
-          <h4 style={{ fontSize: 22, marginBottom: 6 }}>How should these be handled?</h4>
+          <h4>How should these be handled?</h4>
           <p className="text-muted" style={{ maxWidth: "64ch" }}>
             Write it the way you would explain it to a new hire. An agent turns this into a rule you review before
             anything runs.
@@ -117,8 +117,7 @@ export function Onboarding({
           </button>
         )}
         <button
-          className="btn btn-ghost"
-          style={{ marginLeft: "auto", color: "var(--color-neutral-700)" }}
+          className="btn btn-ghost push-end text-soft"
           disabled={busy}
           onClick={async () => {
             setBusy(true);

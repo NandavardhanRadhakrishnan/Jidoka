@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Task } from "../domain/task";
 import type { Hint } from "../domain/hint";
 import { PRIORITIES, type Priority } from "../domain/priority";
@@ -115,22 +115,6 @@ function PastPassRow({ passNumber, pass }: { passNumber: number; pass: ThreadPas
   );
 }
 
-const smallGhostBtn = { fontSize: 11, padding: 0 } as const;
-
-const hintBtnStyle = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 4,
-  border: 0,
-  background: "transparent",
-  color: "var(--color-neutral-700)",
-  cursor: "pointer",
-  padding: "2px 4px",
-  fontFamily: "var(--font-heading)",
-  fontWeight: 800,
-  fontSize: 11,
-} as const;
-
 function stepFromLabel(producer: { type: string; stepId: string } | undefined): string | null {
   if (!producer) return null;
   const typeLabel = producer.type === "mcp_tool" ? "tool" : producer.type;
@@ -159,7 +143,7 @@ function ArtifactHeadActions({
   return (
     <span className="artifact-head-actions">
       {copyable && (
-        <button type="button" className="btn btn-ghost" style={smallGhostBtn} onClick={() => void copyOutput()}>
+        <button type="button" className="btn btn-ghost btn-compact" onClick={() => void copyOutput()}>
           Copy
         </button>
       )}
@@ -337,7 +321,7 @@ function StepOutput({
     <div className="artifact">
       <div className="head">
         <span className="mono key">{outputKey}</span>
-        {from && <span style={{ fontSize: 11, color: "var(--color-neutral-600)" }}>{from}</span>}
+        {from && <span className="caption">{from}</span>}
         <ArtifactHeadActions
           copyable={copyable}
           copyText={body}
@@ -345,17 +329,9 @@ function StepOutput({
           hintButton={
             <button
               type="button"
+              className="hint-btn"
               title="Add a hint for this step, or select text in the output"
-              style={hintBtnStyle}
               onClick={() => openHintForm()}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.color = "var(--color-accent)";
-                e.currentTarget.style.background = "color-mix(in srgb, var(--color-accent) 10%, transparent)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.color = "var(--color-neutral-700)";
-                e.currentTarget.style.background = "transparent";
-              }}
             >
               <Icon name="message-square-plus" size={13} />
               Hint
@@ -371,30 +347,12 @@ function StepOutput({
           type="button"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => openHintForm(popover.text)}
+          className="hint-selection-btn"
           style={{
-            position: "fixed",
             left: popover.x,
             top: popover.y - 38,
             transform: "translateX(-50%)",
             zIndex: 60,
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 5,
-            padding: "6px 10px",
-            border: 0,
-            background: "var(--color-neutral-900)",
-            color: "var(--color-bg)",
-            fontFamily: "var(--font-heading)",
-            fontWeight: 800,
-            fontSize: 12,
-            cursor: "pointer",
-            boxShadow: "var(--shadow-md)",
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = "var(--color-accent)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "var(--color-neutral-900)";
           }}
         >
           <Icon name="message-square-plus" size={13} />
@@ -402,58 +360,25 @@ function StepOutput({
         </button>
       )}
       {hintOpen && (
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            padding: "10px 12px",
-            borderTop: "1px solid var(--color-divider)",
-            background: "var(--color-bg)",
-          }}
-        >
+        <div className="hint-form">
           {hintExcerpt && (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 2,
-                fontSize: 12,
-                lineHeight: 1.5,
-                color: "var(--color-neutral-800)",
-                padding: "6px 9px",
-                background: "var(--color-surface)",
-                border: "1px solid var(--color-divider)",
-              }}
-            >
-              <span
-                className="mono"
-                style={{
-                  fontSize: 9.5,
-                  letterSpacing: "0.1em",
-                  textTransform: "uppercase",
-                  color: "var(--color-neutral-600)",
-                }}
-              >
-                About this passage
-              </span>
+            <div className="hint-excerpt">
+              <span className="mono hint-excerpt-label">About this passage</span>
               <span>“{hintExcerpt}”</span>
             </div>
           )}
           <textarea
             ref={hintAreaRef}
-            className="input"
+            className="input hint-textarea"
             rows={3}
             value={hintText}
             onChange={(e) => setHintText(e.target.value)}
             placeholder="What should this step do differently next time?"
-            style={{ minHeight: 72, fontSize: 13 }}
           />
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="row-gap-3 flex-wrap">
             <button
               type="button"
-              className="btn btn-secondary"
-              style={{ padding: "5px 10px", fontSize: 12 }}
+              className="btn btn-secondary btn-sm"
               disabled={busy || !hintText.trim()}
               onClick={() => void saveHint()}
             >
@@ -461,8 +386,7 @@ function StepOutput({
             </button>
             <button
               type="button"
-              className="btn btn-ghost"
-              style={smallGhostBtn}
+              className="btn btn-ghost btn-compact"
               disabled={busy}
               onClick={() => {
                 setHintOpen(false);
@@ -471,53 +395,28 @@ function StepOutput({
             >
               Cancel
             </button>
-            <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--color-neutral-600)" }}>
+            <span className="caption push-end">
               Added to every future run of <span className="mono">{outputKey}</span>
             </span>
           </div>
-          {actionError && <p className="error-text" style={{ margin: 0 }}>{actionError}</p>}
+          {actionError && <p className="error-text flush">{actionError}</p>}
         </div>
       )}
       {hints.length > 0 && (
-        <div style={{ borderTop: "1px solid var(--color-divider)" }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 12,
-              padding: "7px 12px",
-              flexWrap: "wrap",
-            }}
-          >
+        <div className="hint-summary">
+          <div className="hint-summary-bar">
             <button
               type="button"
-              className="mono"
+              className="mono hint-toggle"
               onClick={() => setExpanded((v) => !v)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                border: 0,
-                background: "transparent",
-                padding: 0,
-                cursor: "pointer",
-                fontSize: 11,
-                color: "var(--color-neutral-800)",
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.color = "var(--color-accent)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.color = "var(--color-neutral-800)";
-              }}
             >
               <Icon name="message-square-plus" size={12} />
               {hintCountLabel}
               <Icon name={expanded ? "chevron-up" : "chevron-down"} size={12} />
             </button>
-            <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span className="row-gap-3 flex-wrap push-end">
               {!busy && lastRerun && (
-                <span className="mono" style={{ fontSize: 10.5, color: "var(--color-accent-700)" }}>
+                <span className="mono text-xs text-accent">
                   {lastRerun}
                 </span>
               )}
@@ -525,8 +424,7 @@ function StepOutput({
                 <>
                   <button
                     type="button"
-                    className="btn btn-ghost"
-                    style={{ ...smallGhostBtn, display: "inline-flex", alignItems: "center", gap: 4 }}
+                    className="btn btn-ghost btn-compact"
                     disabled={busy}
                     onClick={() => void rerunPrimary()}
                   >
@@ -536,8 +434,7 @@ function StepOutput({
                   {dependents.safe.length > 0 && (
                     <button
                       type="button"
-                      className="btn btn-ghost"
-                      style={smallGhostBtn}
+                      className="btn btn-ghost btn-compact"
                       disabled={busy}
                       title="Also rerun the steps that read this output"
                       onClick={() => void rerunWithDependents()}
@@ -547,35 +444,23 @@ function StepOutput({
                   )}
                 </>
               ) : (
-                <span style={{ fontSize: 11, color: "var(--color-neutral-600)" }}>Applies to future runs</span>
+                <span className="caption">Applies to future runs</span>
               )}
             </span>
           </div>
           {expanded && (
-            <div style={{ padding: "0 12px 8px", display: "flex", flexDirection: "column" }}>
+            <div className="hint-list">
               {hints.map((hint) => (
-                <div
-                  key={hint.id}
-                  style={{
-                    display: "flex",
-                    gap: 12,
-                    alignItems: "flex-start",
-                    padding: "7px 0",
-                    borderTop: "1px solid var(--color-divider)",
-                    fontSize: 12.5,
-                    lineHeight: 1.5,
-                  }}
-                >
-                  <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                <div key={hint.id} className="hint-item">
+                  <span className="hint-item-text">
                     {hint.excerpt && (
-                      <span style={{ fontSize: 11, color: "var(--color-neutral-600)" }}>on “{hint.excerpt}”</span>
+                      <span className="caption">on “{hint.excerpt}”</span>
                     )}
-                    <span style={{ textWrap: "pretty" } as CSSProperties}>{hint.text}</span>
+                    <span className="text-wrap-pretty">{hint.text}</span>
                   </span>
                   <button
                     type="button"
-                    className="btn btn-ghost"
-                    style={smallGhostBtn}
+                    className="btn btn-ghost btn-compact"
                     disabled={busy}
                     onClick={() => void deleteStepHint(hint.id)}
                   >
@@ -584,14 +469,7 @@ function StepOutput({
                 </div>
               ))}
               {!closed && dependents.unsafe.length > 0 && (
-                <span
-                  style={{
-                    fontSize: 11,
-                    color: "var(--color-neutral-700)",
-                    paddingTop: 7,
-                    borderTop: "1px solid var(--color-divider)",
-                  }}
-                >
+                <span className="hint-note">
                   Also feeds {dependents.unsafe.length} tool or branch step
                   {dependents.unsafe.length === 1 ? "" : "s"}, which won&apos;t rerun automatically.
                 </span>
@@ -601,7 +479,7 @@ function StepOutput({
         </div>
       )}
       {!hintOpen && actionError && (
-        <p className="error-text" style={{ margin: 0, padding: hints.length > 0 ? "0 12px 8px" : "0 12px 8px" }}>
+        <p className="error-text hint-error">
           {actionError}
         </p>
       )}
@@ -694,7 +572,7 @@ function AssigneeControl({ task, roster, onChanged }: { task: Task; roster: Rost
           </option>
         ))}
       </SelectTrigger>
-      {error && <span className="text-muted" style={{ fontSize: 12 }}>{error}</span>}
+      {error && <span className="text-muted text-sm">{error}</span>}
     </>
   );
 }
@@ -803,15 +681,15 @@ export function TaskDetail({
 
   const tone =
     task.state === "done" || task.state === "dismissed"
-      ? "var(--color-neutral-500)"
+      ? "quiet"
       : task.state === "failed"
-        ? "var(--color-accent-800)"
+        ? "failed"
         : task.state === "assigned_human" ||
             task.state === "needs_type_confirmation" ||
             task.state === "needs_onboarding" ||
             task.state === "needs_dedup_confirmation"
-          ? "var(--color-accent)"
-          : "var(--color-neutral-800)";
+          ? "attention"
+          : "normal";
 
   return (
     <div className="drawer-backdrop">
@@ -819,15 +697,15 @@ export function TaskDetail({
       <div className="drawer">
         <div className="drawer-head">
           <div className="top">
-            <span className="mono state" style={{ color: tone }}>
+            <span className={`mono state tone-${tone}`}>
               {task.state.replace(/_/g, " ")}
             </span>
             <span className="mono id">{task.id}</span>
-            <button className="btn btn-ghost" style={{ marginLeft: "auto", fontSize: 12, padding: 0, color: "var(--color-neutral-700)" }} onClick={onClose}>
+            <button className="btn btn-ghost btn-quiet push-end" onClick={onClose}>
               Close
             </button>
           </div>
-          <h4 style={{ margin: 0, fontSize: 21, lineHeight: 1.2 }}>{task.title}</h4>
+          <h4 className="drawer-title">{task.title}</h4>
           <div className="meta">
             <span className="mono">{task.sourceId}</span>
             <span>·</span>
@@ -863,12 +741,12 @@ export function TaskDetail({
         <div className="drawer-body">
           {mergedFrom.length > 0 && (
             <section className="drawer-section">
-              <h6 style={{ margin: 0 }}>Merged from</h6>
+              <h6 className="flush">Merged from</h6>
               {mergedFrom.map((m) => (
                 <div key={m.taskId} className="artifact">
                   <div className="head">
                     <span className="mono key">{m.sourceId}</span>
-                    <span className="provenance-badge provenance-unknown" style={{ marginLeft: "auto" }}>
+                    <span className="provenance-badge provenance-unknown push-end">
                       duplicate
                     </span>
                   </div>
@@ -890,14 +768,14 @@ export function TaskDetail({
 
           {task.body && (
             <section className="drawer-section">
-              <h6 style={{ margin: 0 }}>Task content</h6>
+              <h6 className="flush">Task content</h6>
               <div className="task-body">{task.body}</div>
             </section>
           )}
 
           {(outputs.length > 0 || thread.length > 0) && (
             <section className="drawer-section">
-              <h6 style={{ margin: 0 }}>Thread</h6>
+              <h6 className="flush">Thread</h6>
               <div className="thread-list">
                 <div className="thread-pass current open">
                   <div className="thread-pass-toggle">
@@ -935,7 +813,7 @@ export function TaskDetail({
                         <div key={key} className="artifact">
                           <div className="head">
                             <span className="mono key">{key}</span>
-                            {from && <span style={{ fontSize: 11, color: "var(--color-neutral-600)" }}>{from}</span>}
+                            {from && <span className="caption">{from}</span>}
                             <ArtifactHeadActions copyable={copyable} copyText={body} provenance={provenance} />
                           </div>
                           <div className="content">{body}</div>
@@ -971,14 +849,14 @@ export function TaskDetail({
               ].filter((e): e is string => e !== null);
               return (
                 <section className="human-panel">
-                  <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                  <div className="row-gap-2 row-baseline">
                     <span className="label">Waiting on {wait.who}</span>
-                    <span className={due.overdue ? "deadline-badge deadline-overdue" : "mono"} style={{ fontSize: 12 }}>
+                    <span className={`${due.overdue ? "deadline-badge deadline-overdue" : "mono"} text-sm`}>
                       {due.label}
                     </span>
                   </div>
-                  {wait.note && <p style={{ fontSize: 13 }}>{wait.note}</p>}
-                  <p className="text-muted" style={{ fontSize: 12 }}>
+                  {wait.note && <p className="text-md">{wait.note}</p>}
+                  <p className="text-muted text-sm">
                     {waitEndsText(ends, readChainProgress(task.context) !== null)}
                   </p>
                   {showsHandoff(task.state, handoff) && (
@@ -1000,9 +878,9 @@ export function TaskDetail({
 
           {task.state === "assigned_human" && (
             <section className="human-panel">
-              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+              <div className="row-gap-2 row-baseline">
                 <span className="label">Yours to do</span>
-                <span style={{ fontSize: 12, color: "var(--color-neutral-800)" }}>prepared and waiting on you</span>
+                <span className="text-sm text-ink">prepared and waiting on you</span>
               </div>
               {showsHandoff(task.state, handoff) && (
                 <Handoff taskId={task.id} targets={handoff} canLaunchTerminal={canLaunchTerminal} onHandoffChange={setHandoff} onTaskChanged={onChanged} />
@@ -1013,7 +891,7 @@ export function TaskDetail({
                   <textarea className="input" rows={3} value={note} placeholder="Write what you found or decided" onChange={(e) => setNote(e.target.value)} />
                 </div>
               )}
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div className="row-gap-3">
                 <button className="btn btn-primary" disabled={busy} onClick={() => void pickUp()}>
                   {task.context.pickedUpAt ? "Open everything again" : "Pick up"}
                 </button>
@@ -1083,7 +961,7 @@ export function TaskDetail({
                   />
                 </div>
                 {dedupQuery.trim() && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div className="stack-2">
                     {dedupMatches.length === 0 && <span className="text-muted">No matching tasks</span>}
                     {dedupMatches.map((match) => (
                       <button
@@ -1103,8 +981,8 @@ export function TaskDetail({
                   </div>
                 )}
                 <button
-                  className="btn btn-ghost"
-                  style={{ fontSize: 11, padding: 0, alignSelf: "flex-start" }}
+                  className="btn btn-ghost btn-compact"
+                  style={{ alignSelf: "flex-start" }}
                   onClick={() => {
                     setDedupOpen(false);
                     setDedupQuery("");

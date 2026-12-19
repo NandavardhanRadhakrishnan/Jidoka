@@ -89,9 +89,9 @@ export function ChainProposal({
     });
 
   return (
-    <section className="drawer-section" style={{ maxWidth: 560, marginTop: 16, marginBottom: 20 }}>
-      <h6 style={{ margin: 0 }}>This may be a chain of types you already have</h6>
-      <p className="text-muted" style={{ margin: 0, fontSize: 13 }}>
+    <section className="drawer-section chain-proposal">
+      <h6 className="flush">This may be a chain of types you already have</h6>
+      <p className="text-muted text-md flush">
         Triage thinks these types, in this order, could handle the task. Nothing runs until you review and save it.
       </p>
       <ol className="chain-stepper">
@@ -99,7 +99,7 @@ export function ChainProposal({
           <li key={row.key} className={`chain-step ${row.ticked ? "" : "chain-step-skipped"}`}>
             <span className="chain-step-dot mono">{i + 1}</span>
             <span className="chain-step-body" style={{ flex: 1 }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+              <label className="row-gap-2 clickable">
                 <input
                   type="checkbox"
                   checked={row.ticked}
@@ -110,7 +110,7 @@ export function ChainProposal({
               </label>
               {row.reason && <span className="chain-stop-reason">{row.reason}</span>}
             </span>
-            <span style={{ display: "flex", gap: 2, alignSelf: "flex-start" }}>
+            <span className="action-row-tight self-start">
               <button
                 type="button"
                 className="btn btn-ghost"
@@ -134,7 +134,7 @@ export function ChainProposal({
         ))}
       </ol>
 
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="action-row">
         <select className="input" aria-label="Add a type" value={addId} onChange={(e) => setAddId(e.target.value)}>
           <option value="">Add a type…</option>
           {addable.map((t) => (
@@ -179,7 +179,7 @@ export function ChainProposal({
 
       {error && <p className="error-text">{error}</p>}
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <div className="action-row flex-wrap">
         <button className="btn btn-primary" disabled={busy || !input} onClick={() => void compose("flow")}>
           Use this chain
         </button>

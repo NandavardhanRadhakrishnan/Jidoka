@@ -23,6 +23,7 @@ Add a task from the board or install an extension to get tasks; `README.md` list
 - `src/db/` — the only place that touches `bun:sqlite`; `migrations.ts` holds every table.
 - `src/domain/` — `Task`, `TaskType`, and the Zod `RuleDefinitionSchema` (steps: `ai`, `agent`, `mcp_tool`, `branch`, `assign`, `call_rule`).
 - `src/repo/` — all SQL lives here, one module per table.
+- `src/domain/theme.ts` — the theme token registry, schema, validation and CSS rendering; `src/themes/` holds the bundled themes; `src/repo/themes.ts` + `src/api/themes.ts` store and serve them.
 - `src/ai/` — the **only** place vendor SDKs may be imported. Everything else depends on the `AiProvider` interface.
 - `src/sources/` — ingestion only: the `TaskSource` interface and the poller. No built-in sources live here — every source is a third-party extension under `extensions/`.
 - `src/mcp/` — MCP client; read and write against external systems goes here, never into a source.
@@ -40,6 +41,7 @@ The implementation plan, including what was deliberately left out, is `docs/supe
 - Every LLM call goes through `AiProvider`; Anthropic defaults to `claude-opus-5` and must never send `budget_tokens` or `thinking`.
 - Tests use stub providers and injected `fetch`/`McpLike` seams — no test hits a network.
 - Single user, no auth. IDs are `crypto.randomUUID()`, timestamps are ISO-8601 UTC.
+- Every themeable value in the UI is a token. `tests/client/themeLint.test.ts` enforces it: no hard-coded colors, sizes or spacing in `modernist.css`, no themeable inline styles, no undefined classNames.
 
 ## What Jidoka is
 

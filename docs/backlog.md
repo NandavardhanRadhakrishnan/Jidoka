@@ -123,3 +123,25 @@ Source: the roster brainstorm (spec to follow under `docs/superpowers/specs/`).
 - **No timeout on generate/fix.** A long generation has no client- or server-side timeout.
 - **Generated code runs before review.** `createSource()` and top-level statements run in-process during the generator's shape check, before the draft is shown.
 - **Minor:** invalid extensions show a blank name; the API key input isn't masked; a credential whose auth mode no longer matches the manifest is only detected by `getToken()`; the `jidoka-ext-cache` temp dir is never swept; the PKCE pending-connect map has no TTL.
+
+## Theming follow-ups
+
+- **Visual theme editor.** Appearance edits tokens as text; color pickers and live previews would be friendlier.
+- **Web font loading.** Only Archivo is bundled; a theme naming another font family renders it only if installed. Loading web fonts needs a policy (bundled, or fetched).
+- **Dark-mode auto-switch.** Follow the OS `prefers-color-scheme` by picking a light or dark theme automatically.
+- **Tauri persistence.** The active theme lives in the server settings; decide how the desktop shell stores and applies it.
+- **Theme sharing.** Import and export are file-based; a shared gallery is an open idea.
+- **No visual pass on all screens.** The three themes were never checked on every screen; needs a manual pass or browser automation.
+- **Modernist primary button contrast.** The primary-button pair (bg text on the red accent) is 3.76:1, under the 4.5:1 target for normal text.
+- **className lint blind spot.** `themeLint` does not catch undefined classNames built from non-literal parts mixed with literals.
+- **Other lint blind spots.** Fixed line-heights, fixed label-column widths and the focus ring `outline: 2px` are not flagged.
+- **Unsaved edits are lost** when switching themes in Appearance.
+- **`refreshThemeCss` failures are silent.** A failed reload of the theme CSS gives the user no message.
+- **`DEFAULT_ID` is duplicated** in `Appearance.tsx` instead of shared with the server-side default.
+- **Focus ring invisible on the active theme option.** `.theme-option.active:focus-visible` draws an accent inset ring on an accent background (modernist.css ~851); fix: `outline-color: var(--color-bg)`. Seen in Chrome, Modernist and Rounded Soft.
+- **Long unbroken text is clipped.** The radius sweep added `overflow: hidden` to `.artifact`, `.out-list` and `.task-card`; long URLs or paths are no longer reachable. Fix: `overflow-wrap: anywhere` on `.artifact .content`, `.out-row-body`, `.task-card .title-btn`.
+- **A slow or blocked theme.css is never retried.** If the first-paint link is dropped after 3s, the session stays on Modernist until the user switches theme; `refreshThemeCss` also lets an older success win over a newer failure.
+- **README and spec drift.** README says defaults are the `:root` block (now `:where(:root)`) and omits `[` `]` from the balance check and the 400 for bad or over-64 KB bodies; the spec still says the server inlines tokens into the HTML (the build uses a render-blocking `document.write` link). The inline first-paint script needs a CSP hash or nonce under Tauri.
+- **Hover tints changed meaning.** Row and nav hovers were 4-8% and are now a uniform 10%; consider a `--hover-tint-subtle` token, and a percent kind for the tint tokens (a `10px` value validates and kills hovers).
+- **Settings and schema nits.** `PATCH /api/settings` accepts any `activeThemeId`; `ThemeSchema.id` has no `.min(1)`; Duplicate pins the full token map (use `diffFromDefaults`); export via `<a download>` is fragile in Tauri; the name isn't trimmed after a save; no delete confirmation for a custom theme; the body cap applies after buffering.
+- **More lint blind spots.** Named colors, `rgb()`/`hsl()` literals and `border: <n>px` are not flagged; longhand-only borders, outline boxes and inset box-shadow borders escape the missing-radius rule; small filled squares (`.rail-closed-dot`, `.chain-progress .seg`) stay square in Rounded Soft; `.panes`/`.pane-row` CSS is dead.

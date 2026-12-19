@@ -21,6 +21,7 @@ export function saveSettings(db: Database, patch: Settings): Settings {
     pollIntervalMs: patch.pollIntervalMs ?? current.pollIntervalMs,
     terminalCommand: patch.terminalCommand ?? current.terminalCommand,
     auditRetentionDays: patch.auditRetentionDays ?? current.auditRetentionDays,
+    activeThemeId: patch.activeThemeId ?? current.activeThemeId,
   };
   const clean = Object.fromEntries(
     Object.entries(merged).filter(([, value]) => value !== undefined),
