@@ -359,3 +359,47 @@ export function scanTsx(src: string): Finding[] {
 
 export const formatFindings = (file: string, fs: Finding[]): string[] =>
   fs.map((f) => `${file}:${f.line}: [${f.rule}] ${f.snippet}`);
+
+// Dangling-class check: every static className token in a .tsx must be a class selector in the stylesheet.
+export interface ClassUse {
+  token: string;
+  line: number;
+}
+
+/** Drop `${...}` interpolations from a template literal; tokens touching one are partial, so they are dropped too. */
+function staticTemplateTokens(body: string): string[] {
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === "$" && body[i + 1] === "{") {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < body.length; j++) {
+        if (body[j] === "{") depth++;
+        else if (body[j] === "}" && --depth === 0) break;
+      }
+      out += "\u0000";
+      i = j;
+    } else out += body[i];
+  }
+  return out.split(/\s+/).filter((t) => t && !t.includes("\u0000"));
+}
+
+export function scanClassNames(src: string): ClassUse[] {
+  const uses: ClassUse[] = [];
+  const lineAt = (idx: number) => src.slice(0, idx).split("\n").length;
+  const re = /className=(?:"([^"]*)"|\{\s*(?:"([^"]*)"|'([^']*)')\s*\}|\{\s*`((?:[^`\\]|\\.)*?)`\s*\})/g;
+  for (const m of src.matchAll(re)) {
+    const line = lineAt(m.index ?? 0);
+    const plain = m[1] ?? m[2] ?? m[3];
+    const tokens = plain !== undefined ? plain.split(/\s+/).filter(Boolean) : staticTemplateTokens(m[4] ?? "");
+    for (const token of tokens) uses.push({ token, line });
+  }
+  return uses;
+}
+
+export function cssClassNames(css: string): Set<string> {
+  const text = stripCssComments(css).text;
+  const names = new Set<string>();
+  for (const m of text.matchAll(/\.([A-Za-z_][\w-]*)/g)) names.add(m[1]!);
+  return names;
+}

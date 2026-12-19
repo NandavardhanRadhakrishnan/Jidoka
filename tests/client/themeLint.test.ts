@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOKENS } from "../../src/domain/theme";
-import { formatFindings, parseRootTokens, scanCss, scanTsx } from "./themeLintScan";
+import { cssClassNames, formatFindings, parseRootTokens, scanClassNames, scanCss, scanTsx } from "./themeLintScan";
 
 const CLIENT = join(import.meta.dir, "../../src/client");
 const CSS_FILE = "src/client/modernist.css";
@@ -211,5 +211,34 @@ describe("scanner self-tests", () => {
 
   test("scanner formats findings as file:line", () => {
     expect(formatFindings("a.css", [{ line: 3, rule: "r", snippet: "s" }])).toEqual(["a.css:3: [r] s"]);
+  });
+});
+
+// Classes that are deliberately marker-only (no rules in modernist.css).
+const MARKER_ONLY = new Set<string>([
+  // StepList tool picker: pre-existing hook on the tool label; `mono` carries all of its styling.
+  "tool-name",
+]);
+
+describe("dangling classNames", () => {
+  test("every static className token in src/client/*.tsx is defined in modernist.css", () => {
+    const defined = cssClassNames(css);
+    const offenders: string[] = [];
+    for (const f of readdirSync(CLIENT).filter((n) => n.endsWith(".tsx")).sort()) {
+      for (const u of scanClassNames(readFileSync(join(CLIENT, f), "utf8"))) {
+        if (!defined.has(u.token) && !MARKER_ONLY.has(u.token)) offenders.push(`src/client/${f}:${u.line}: [undefined class] ${u.token}`);
+      }
+    }
+    expect(offenders.join("\n")).toBe("");
+  });
+
+  test("scanner: finds literal, braced-literal and template tokens, skips interpolation", () => {
+    const src = [
+      '<a className="x y" />',
+      "<a className={'z'} />",
+      '<a className={`p q-${n} ${c ? "no" : ""} r`} />',
+    ].join("\n");
+    expect(scanClassNames(src).map((u) => u.token)).toEqual(["x", "y", "z", "p", "r"]);
+    expect([...cssClassNames("/* .no */ .a-b:hover, .c.d { width: 0.5px }")].sort()).toEqual(["a-b", "c", "d"]);
   });
 });

@@ -212,7 +212,7 @@ export function Settings() {
                   />
                 </td>
                 <td>
-                  <button className="btn btn-ghost btn-compact-sm" onClick={() => setMcpRows(mcpRows.filter((_, i) => i !== index))}>
+                  <button className="btn btn-ghost btn-compact text-sm" onClick={() => setMcpRows(mcpRows.filter((_, i) => i !== index))}>
                     Remove
                   </button>
                 </td>
