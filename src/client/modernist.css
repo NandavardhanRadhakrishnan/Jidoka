@@ -174,8 +174,11 @@ option { color: var(--color-text); background: var(--color-bg); }
 }
 .input {
   width: 100%;
-  min-height: 36px;
-  padding: var(--space-2) var(--space-3);
+  /* A .btn's height (line-height 1.2 + --space-2 padding + border) in every theme, so a text input,
+     a select and a button in one row line up (36px in Modernist). The small padding keeps the
+     body line-height from pushing text inputs past it. */
+  min-height: calc(var(--text-base) * 1.2 + var(--space-2) * 2 + var(--border-width) * 2);
+  padding: var(--space-1) var(--space-3);
   font: inherit;
   font-size: var(--text-base);
   color: var(--color-text);
@@ -187,7 +190,7 @@ option { color: var(--color-text); background: var(--color-bg); }
 .input:hover { border-color: var(--color-neutral-600); }
 .input:focus-visible { border-color: var(--color-accent); outline-offset: 0; }
 select.input { cursor: pointer; }
-textarea.input { min-height: 90px; resize: vertical; }
+textarea.input { min-height: 90px; resize: vertical; padding-block: var(--space-2); }
 .radio { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-base); }
 .radio input, .seg-opt input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
 .radio .dot { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--color-divider); }
