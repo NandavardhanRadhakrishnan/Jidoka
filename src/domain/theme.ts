@@ -55,6 +55,7 @@ export const TOKENS: Record<string, TokenDef> = {
 
   "--label-transform": { kind: "enum", default: "uppercase", values: ["uppercase", "none", "capitalize", "lowercase"] },
   "--label-tracking": length("0.08em"),
+  "--heading-tracking": length("-0.015em"),
   "--label-weight": { kind: "weight", default: "800" },
   "--label-font": { kind: "font", default: "var(--font-heading)" },
   "--heading-transform": { kind: "enum", default: "none", values: ["uppercase", "none", "capitalize", "lowercase"] },
@@ -67,12 +68,13 @@ export const TOKENS: Record<string, TokenDef> = {
   "--border-width": length("1px"),
 
   "--density": { kind: "number", default: "1" },
-  "--space-1": length("4px"),
-  "--space-2": length("8px"),
-  "--space-3": length("12px"),
-  "--space-4": length("16px"),
-  "--space-6": length("24px"),
-  "--space-8": length("32px"),
+  "--space-1": length("calc(4px * var(--density))"),
+  "--space-2": length("calc(8px * var(--density))"),
+  "--space-3": length("calc(12px * var(--density))"),
+  "--space-4": length("calc(16px * var(--density))"),
+  "--space-5": length("calc(20px * var(--density))"),
+  "--space-6": length("calc(24px * var(--density))"),
+  "--space-8": length("calc(32px * var(--density))"),
 
   "--hover-tint": length("10%"),
   "--active-tint": length("18%"),
