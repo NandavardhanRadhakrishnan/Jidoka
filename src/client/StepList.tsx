@@ -3,11 +3,16 @@ import type { RuleStep, HandoffTarget } from "../domain/rule";
 import type { ModelOption, TypeWithRules } from "./api";
 import type { ToolSpec } from "../ai/provider";
 import { TOOL_SEPARATOR, splitToolName } from "../mcp/names";
-import { Icon, stepKindIcon, stepKindColors, toolPerm } from "./icons";
+import { Icon, stepKindIcon, toolPerm } from "./icons";
 import { useRoster } from "./useRoster";
 import { spawnableTypes, earlierSpawnOutputs } from "./chain";
 
 let nextId = 1;
+/** Class carrying a step kind's chip colours (see .kind-chip in modernist.css). */
+function kindClass(kind: string): string {
+  return kind === "assign" || kind === "agent" || kind === "mcp_tool" ? `kind-${kind}` : "kind-default";
+}
+
 function freshStepId(): string {
   return `s${Date.now()}_${nextId++}`;
 }
@@ -67,7 +72,7 @@ function AssignPersonField({
         ))}
       </select>
       {missing && <span className="tag">person removed from the roster; this step falls back to an unnamed human</span>}
-      <span className="text-muted" style={{ fontSize: 12 }}>
+      <span className="text-muted text-sm">
         A person the source reports as the item's assignee takes precedence.
       </span>
     </div>
@@ -149,7 +154,7 @@ function ToolPicker({
           })}
         </details>
       ))}
-      {groups.size === 0 && <p className="text-muted" style={{ fontSize: 12 }}>no MCP tools available</p>}
+      {groups.size === 0 && <p className="text-muted text-sm">no MCP tools available</p>}
     </div>
   );
 }
@@ -221,7 +226,7 @@ function McpToolFields({
         <label>Output key</label>
         <input className="input" value={step.output} onChange={(e) => onChange({ ...step, output: e.target.value })} />
       </div>
-      <p className="text-muted" style={{ fontSize: 12 }}>
+      <p className="text-muted text-sm">
         no model — logic
       </p>
     </>
@@ -251,8 +256,8 @@ function HandoffTargetRow({
   onRemove: () => void;
 }) {
   return (
-    <div className="card" style={{ gap: 8 }}>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+    <div className="card">
+      <div className="row-gap-2">
         <select
           className="input"
           style={{ maxWidth: 130 }}
@@ -271,7 +276,7 @@ function HandoffTargetRow({
           value={target.label}
           onChange={(e) => onChange({ ...target, label: e.target.value })}
         />
-        <button className="btn btn-ghost" style={{ fontSize: 12, padding: 0 }} onClick={onRemove}>
+        <button className="btn btn-ghost btn-compact-sm" onClick={onRemove}>
           Remove
         </button>
       </div>
@@ -316,7 +321,7 @@ function HandoffTargetsEditor({ targets, onChange }: { targets: HandoffTarget[];
   return (
     <div className="field">
       <label>Open (what a human sees when they pick this up)</label>
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div className="stack-2">
         {targets.map((target, index) => (
           <HandoffTargetRow
             key={index}
@@ -326,8 +331,8 @@ function HandoffTargetsEditor({ targets, onChange }: { targets: HandoffTarget[];
           />
         ))}
         <button
-          className="btn btn-ghost"
-          style={{ alignSelf: "flex-start", fontSize: 12, padding: 0 }}
+          className="btn btn-ghost btn-compact-sm"
+          style={{ alignSelf: "flex-start" }}
           onClick={() => onChange([...targets, defaultHandoffTarget("url")])}
         >
           + Add target
@@ -350,18 +355,16 @@ function StepBox({
   ctx: Ctx;
   siblings: RuleStep[];
 }) {
-  const kc = stepKindColors(step.type);
   return (
-    <div className="card" style={{ gap: "var(--space-3)" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+    <div className="card stack-3">
+      <div className="row-gap-2">
         <span
-          className="mono"
-          style={{ fontSize: 10.5, padding: "3px 8px", background: kc.bg, color: kc.fg, display: "inline-flex", alignItems: "center", gap: 6 }}
+          className={`mono kind-chip ${kindClass(step.type)}`}
         >
           <Icon name={stepKindIcon(step.type)} size={13} />
           {step.type}
         </span>
-        <button className="btn btn-ghost" style={{ marginLeft: "auto", fontSize: 12, padding: 0 }} onClick={onRemove}>
+        <button className="btn btn-ghost btn-compact-sm push-end" onClick={onRemove}>
           Remove
         </button>
       </div>
@@ -434,7 +437,7 @@ function StepBox({
             <input className="input" value={step.note ?? ""} onChange={(e) => onChange({ ...step, note: e.target.value })} />
           </div>
           <HandoffTargetsEditor targets={step.open ?? []} onChange={(open) => onChange({ ...step, open })} />
-          <p className="text-muted" style={{ fontSize: 12 }}>
+          <p className="text-muted text-sm">
             no model — logic
           </p>
         </>
@@ -446,16 +449,15 @@ function StepBox({
             <label>Branch on context key</label>
             <input className="input" value={step.on} onChange={(e) => onChange({ ...step, on: e.target.value })} />
           </div>
-          <p className="text-muted" style={{ fontSize: 12 }}>
+          <p className="text-muted text-sm">
             no model — logic
           </p>
           {Object.entries(step.cases).map(([value, caseSteps]) => (
-            <div key={value} style={{ borderLeft: "2px solid var(--color-divider)", paddingLeft: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div key={value} className="step-nest">
+              <div className="row-gap-2">
                 <span className="tag tag-accent">case "{value}"</span>
                 <button
-                  className="btn btn-ghost"
-                  style={{ marginLeft: "auto", fontSize: 12, padding: 0 }}
+                  className="btn btn-ghost btn-compact-sm push-end"
                   onClick={() => {
                     const { [value]: _removed, ...rest } = step.cases;
                     onChange({ ...step, cases: rest });
@@ -472,8 +474,8 @@ function StepBox({
             </div>
           ))}
           <button
-            className="btn btn-ghost"
-            style={{ alignSelf: "flex-start", fontSize: 12, padding: 0 }}
+            className="btn btn-ghost btn-compact-sm"
+            style={{ alignSelf: "flex-start" }}
             onClick={() => {
               const value = window.prompt("Case value?");
               if (!value) return;
@@ -482,7 +484,7 @@ function StepBox({
           >
             + Add case
           </button>
-          <div style={{ borderLeft: "2px solid var(--color-divider)", paddingLeft: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="step-nest">
             <span className="tag tag-neutral" style={{ alignSelf: "flex-start" }}>
               default
             </span>
@@ -518,7 +520,7 @@ function StepBox({
               onChange={(e) => onChange({ ...step, version: Number(e.target.value) })}
             />
           </div>
-          <p className="text-muted" style={{ fontSize: 12 }}>
+          <p className="text-muted text-sm">
             no model — logic
           </p>
         </>
@@ -584,7 +586,7 @@ function WaitFields({ step, onChange }: { step: Extract<RuleStep, { type: "wait"
         <label>Output key</label>
         <input className="input" value={step.output} onChange={(e) => onChange({ ...step, output: e.target.value })} />
       </div>
-      <p className="text-muted" style={{ fontSize: 12 }}>
+      <p className="text-muted text-sm">
         no model — logic
       </p>
     </>
@@ -637,7 +639,7 @@ function SpawnFields({
       <div className="field">
         <label>Pass results from earlier steps</label>
         {passable.length === 0 && (
-          <span className="text-muted" style={{ fontSize: 12 }}>
+          <span className="text-muted text-sm">
             no earlier spawn steps
           </span>
         )}
@@ -652,7 +654,7 @@ function SpawnFields({
         <label>Output key</label>
         <input className="input" value={step.output} onChange={(e) => onChange({ ...step, output: e.target.value })} />
       </div>
-      <p className="text-muted" style={{ fontSize: 12 }}>
+      <p className="text-muted text-sm">
         no model — logic
       </p>
     </>
@@ -695,10 +697,10 @@ export function StepList({
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
+    <div className="stack-3">
       <InsertStepControl onInsert={(type) => insertAt(0, type)} />
       {steps.map((step, index) => (
-        <div key={step.id} style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)" }}>
+        <div key={step.id} className="stack-3">
           <StepBox
             step={step}
             ctx={ctx}

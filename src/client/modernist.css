@@ -768,3 +768,10 @@ textarea.input { min-height: 90px; resize: vertical; }
 .hint-error { margin: 0; padding: 0 var(--space-3) var(--space-2); }
 .text-accent { color: var(--color-accent-700); }
 .text-wrap-pretty { text-wrap: pretty; }
+
+/* Step kind chip (colours mirror stepKindColors in icons.tsx). */
+.kind-chip { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); padding: var(--space-1) var(--space-2); }
+.kind-assign { background: var(--color-accent); color: var(--color-bg); }
+.kind-agent { background: var(--color-neutral-900); color: var(--color-bg); }
+.kind-mcp_tool { background: var(--color-neutral-300); color: var(--color-neutral-900); }
+.kind-default { background: var(--color-neutral-200); color: var(--color-neutral-900); }
