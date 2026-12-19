@@ -26,6 +26,7 @@ export const TOKENS: Record<string, TokenDef> = {
   "--color-text": color("#201e1d"),
   "--color-accent": color("#ec3013"),
   "--color-divider": color("color-mix(in srgb, #201e1d 40%, transparent)"),
+  "--color-scrim": color("var(--color-neutral-900)"),
   ...ramp("--color-neutral", [
     "#f8f4f4", "#eae7e7", "#d7d3d3", "#bab6b6", "#9b9797", "#7d7979", "#605d5d", "#444141", "#2d2b2b",
   ]),

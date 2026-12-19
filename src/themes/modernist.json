@@ -8,6 +8,7 @@
     "--color-text": "#201e1d",
     "--color-accent": "#ec3013",
     "--color-divider": "color-mix(in srgb, #201e1d 40%, transparent)",
+    "--color-scrim": "var(--color-neutral-900)",
     "--color-neutral-100": "#f8f4f4",
     "--color-neutral-200": "#eae7e7",
     "--color-neutral-300": "#d7d3d3",

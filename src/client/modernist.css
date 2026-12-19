@@ -27,6 +27,8 @@
   --color-accent-800: #7c1405;
   --color-accent-900: #4d170e;
 
+  --color-scrim: var(--color-neutral-900);
+
   --font-heading: "Archivo", system-ui, sans-serif;
   --font-body: "Archivo", system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -213,7 +215,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .table tbody tr:hover { background: color-mix(in srgb, var(--color-text) var(--hover-tint), transparent); }
 
 /* — dialog — */
-.dialog-backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: var(--space-4); background: color-mix(in srgb, var(--color-neutral-900) 50%, transparent); z-index: 50; }
+.dialog-backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: var(--space-4); background: color-mix(in srgb, var(--color-scrim) 50%, transparent); z-index: 50; }
 .dialog { width: min(480px, 100%); display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); background: var(--color-surface); box-shadow: var(--shadow-lg); max-height: 88vh; overflow-y: auto; }
 .dialog-title { font-family: var(--font-heading); font-weight: var(--weight-strong); font-size: var(--text-lg); }
 .dialog-body { font-size: var(--text-base); opacity: 0.85; margin: 0; }
@@ -481,7 +483,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
 
 /* — task drawer — */
-.drawer-backdrop { position: fixed; inset: 0; background: color-mix(in srgb, var(--color-neutral-900) 45%, transparent); display: flex; justify-content: flex-end; z-index: 40; }
+.drawer-backdrop { position: fixed; inset: 0; background: color-mix(in srgb, var(--color-scrim) 45%, transparent); display: flex; justify-content: flex-end; z-index: 40; }
 .drawer-scrim { flex: 1; cursor: pointer; }
 .drawer { width: min(620px, 100%); background: var(--color-bg); border-left: calc(var(--border-width) * 2) solid var(--color-divider); box-shadow: var(--shadow-lg); overflow-y: auto; display: flex; flex-direction: column; }
 .drawer-head { padding: var(--space-4) var(--space-5); border-bottom: calc(var(--border-width) * 2) solid var(--color-divider); display: flex; flex-direction: column; gap: var(--space-2); position: sticky; top: 0; background: var(--color-bg); z-index: 2; }

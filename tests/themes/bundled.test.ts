@@ -27,6 +27,11 @@ test("dark-dense defines every color token", () => {
   expect(missing).toEqual([]);
 });
 
+test("dark-dense scrim is dark", () => {
+  const rgb = hex(getBundledTheme("dark-dense")!.tokens["--color-scrim"]!)!;
+  expect(lum(rgb)).toBeLessThan(0.1);
+});
+
 test("rounded-soft changes radius and label transform", () => {
   const t = getBundledTheme("rounded-soft")!.tokens;
   for (const k of ["--radius-sm", "--radius-md", "--radius-lg"]) expect(t[k]).not.toBe(TOKENS[k]!.default);
