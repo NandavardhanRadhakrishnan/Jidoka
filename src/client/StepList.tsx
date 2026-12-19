@@ -276,7 +276,7 @@ function HandoffTargetRow({
           value={target.label}
           onChange={(e) => onChange({ ...target, label: e.target.value })}
         />
-        <button className="btn btn-ghost btn-compact-sm" onClick={onRemove}>
+        <button className="btn btn-ghost btn-compact text-sm" onClick={onRemove}>
           Remove
         </button>
       </div>
@@ -331,7 +331,7 @@ function HandoffTargetsEditor({ targets, onChange }: { targets: HandoffTarget[];
           />
         ))}
         <button
-          className="btn btn-ghost btn-compact-sm"
+          className="btn btn-ghost btn-compact text-sm"
           style={{ alignSelf: "flex-start" }}
           onClick={() => onChange([...targets, defaultHandoffTarget("url")])}
         >
@@ -364,7 +364,7 @@ function StepBox({
           <Icon name={stepKindIcon(step.type)} size={13} />
           {step.type}
         </span>
-        <button className="btn btn-ghost btn-compact-sm push-end" onClick={onRemove}>
+        <button className="btn btn-ghost btn-compact text-sm push-end" onClick={onRemove}>
           Remove
         </button>
       </div>
@@ -457,7 +457,7 @@ function StepBox({
               <div className="row-gap-2">
                 <span className="tag tag-accent">case "{value}"</span>
                 <button
-                  className="btn btn-ghost btn-compact-sm push-end"
+                  className="btn btn-ghost btn-compact text-sm push-end"
                   onClick={() => {
                     const { [value]: _removed, ...rest } = step.cases;
                     onChange({ ...step, cases: rest });
@@ -474,7 +474,7 @@ function StepBox({
             </div>
           ))}
           <button
-            className="btn btn-ghost btn-compact-sm"
+            className="btn btn-ghost btn-compact text-sm"
             style={{ alignSelf: "flex-start" }}
             onClick={() => {
               const value = window.prompt("Case value?");

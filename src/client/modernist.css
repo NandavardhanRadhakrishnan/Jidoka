@@ -255,8 +255,8 @@ textarea.input { min-height: 90px; resize: vertical; }
 /* — board — */
 .board-lanes { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); align-items: stretch; height: 100%; min-height: 0; }
 .board-lane { border-right: var(--border-width) solid var(--color-divider); padding: 0 var(--space-4) calc(var(--space-8) * 1.5); min-width: 0; overflow-y: auto; min-height: 0; }
-.board-lane-head { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-4) 0 var(--space-2); border-bottom: calc(var(--border-width) * 2) solid var(--tone); position: sticky; top: 0; background: var(--color-bg); z-index: 1; }
-.board-lane-head .name, .board-lane-head .count { color: var(--tone); }
+.board-lane-head { display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-4) 0 var(--space-2); border-bottom: calc(var(--border-width) * 2) solid var(--tone, var(--color-neutral-800)); position: sticky; top: 0; background: var(--color-bg); z-index: 1; }
+.board-lane-head .name, .board-lane-head .count { color: var(--tone, var(--color-neutral-800)); }
 .board-lane-head .name { font-family: var(--label-font); font-weight: var(--label-weight); font-size: var(--text-md); letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
 .board-lane-head .sub { margin-left: auto; font-size: var(--text-xs); color: var(--color-neutral-600); }
 .header-search { width: 220px; min-height: 32px; margin-left: auto; }
@@ -276,10 +276,10 @@ textarea.input { min-height: 90px; resize: vertical; }
 .date-input-overlay { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .board-cards { display: flex; flex-direction: column; gap: var(--space-3); margin-top: var(--space-3); }
 .task-card { background: var(--color-surface); border: var(--border-width) solid var(--color-divider); display: flex; min-width: 0; }
-.task-card .gutter { width: 4px; flex: none; background: var(--tone); }
+.task-card .gutter { width: 4px; flex: none; background: var(--tone, var(--color-neutral-800)); }
 .task-card .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-3); }
 .task-card .top-row { display: flex; align-items: center; gap: var(--space-2); }
-.task-card .state-label { color: var(--tone); font-size: var(--text-2xs); letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
+.task-card .state-label { color: var(--tone, var(--color-neutral-800)); font-size: var(--text-2xs); letter-spacing: var(--label-tracking); text-transform: var(--label-transform); }
 .task-card .age { margin-left: auto; font-size: var(--text-xs); color: var(--color-neutral-600); }
 .task-card .meta-row .source { margin-right: var(--space-1); }
 .task-card .title-btn { text-align: left; background: none; border: 0; padding: 0; cursor: pointer; font-family: var(--font-heading); font-weight: var(--weight-strong); font-size: var(--text-base); line-height: 1.25; color: var(--color-text); }
@@ -621,7 +621,6 @@ textarea.input { min-height: 90px; resize: vertical; }
 }
 
 /* — roster: people & orgs — */
-.btn-sm { font-size: var(--text-sm); padding: var(--space-1) var(--space-3); }
 .btn-xs { font-size: var(--text-xs); padding: calc(var(--space-1) / 2) var(--space-1); }
 .people-screen { display: grid; grid-template-columns: 280px minmax(0, 1fr); height: 100%; min-height: 0; }
 .org-list { border-right: calc(var(--border-width) * 2) solid var(--color-divider); padding: var(--space-4) 0 var(--space-6); overflow-y: auto; min-height: 0; display: flex; flex-direction: column; }
@@ -721,6 +720,12 @@ textarea.input { min-height: 90px; resize: vertical; }
 .chain-step-skipped .chain-step-name, .chain-step-skipped .chain-step-link { text-decoration: line-through; color: var(--color-neutral-600); }
 .chain-step-pending .chain-step-name { color: var(--color-neutral-700); font-weight: var(--weight-body); }
 
+/* Button size modifiers (.btn-xs lives with the roster block above). After .btn-ghost / .btn-secondary so they win at equal specificity;
+   .btn-sm comes after .btn-quiet so a quiet small button keeps the small padding. */
+.btn-compact { font-size: var(--text-xs); padding: 0; }
+.btn-quiet { font-size: var(--text-sm); padding: 0; }
+.btn-sm { font-size: var(--text-sm); padding: var(--space-1) var(--space-3); }
+
 /* — layout & text utilities (named by purpose; token values only) — */
 .row-gap-1, .row-gap-2, .row-gap-3 { display: flex; align-items: center; }
 .row-gap-1 { gap: var(--space-1); }
@@ -740,12 +745,6 @@ textarea.input { min-height: 90px; resize: vertical; }
 .caption { font-size: var(--text-xs); color: var(--color-neutral-600); }
 .text-ink { color: var(--color-neutral-800); }
 .text-soft { color: var(--color-neutral-700); }
-
-/* Compact buttons: after .btn-ghost / .btn-secondary so they win at equal specificity. */
-.btn-compact { font-size: var(--text-xs); padding: 0; }
-.btn-compact-sm { font-size: var(--text-sm); padding: 0; }
-.btn-quiet { font-size: var(--text-sm); padding: 0; color: var(--color-neutral-700); }
-.btn-sm { font-size: var(--text-sm); padding: var(--space-1) var(--space-3); }
 
 /* Step list: the rule-indented block a nested group of steps hangs from. */
 .step-nest { border-left: calc(var(--border-width) * 2) solid var(--color-divider); padding-left: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
@@ -778,7 +777,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .text-accent { color: var(--color-accent-700); }
 .text-wrap-pretty { text-wrap: pretty; }
 
-/* Step kind chip (colours mirror stepKindColors in icons.tsx). */
+/* Step kind chip. */
 .kind-chip { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs); padding: var(--space-1) var(--space-2); }
 .kind-assign { background: var(--color-accent); color: var(--color-bg); }
 .kind-agent { background: var(--color-neutral-900); color: var(--color-bg); }

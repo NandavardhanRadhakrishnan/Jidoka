@@ -112,10 +112,3 @@ export function toolPerm(annotations?: { readOnlyHint?: boolean }): { label: str
   return { label: "—", cls: "perm-unknown" };
 }
 
-export function stepKindColors(kind: string): { bg: string; fg: string } {
-  if (kind === "assign") return { bg: "var(--color-accent)", fg: "var(--color-bg)" };
-  if (kind === "agent") return { bg: "var(--color-neutral-900)", fg: "var(--color-bg)" };
-  if (kind === "mcp_tool") return { bg: "var(--color-neutral-300)", fg: "var(--color-neutral-900)" };
-  return { bg: "var(--color-neutral-200)", fg: "var(--color-neutral-900)" };
-}
-
