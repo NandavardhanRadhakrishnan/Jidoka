@@ -360,46 +360,111 @@ export function scanTsx(src: string): Finding[] {
 export const formatFindings = (file: string, fs: Finding[]): string[] =>
   fs.map((f) => `${file}:${f.line}: [${f.rule}] ${f.snippet}`);
 
-// Dangling-class check: every static className token in a .tsx must be a class selector in the stylesheet.
+// Dangling-class check: every statically knowable className token in a .tsx must be a class selector in the stylesheet.
 export interface ClassUse {
+  /** token: a whole class name; prefix: the static head of a `head-${x}` name; dynamic: an expression with no string literal at all. */
+  kind: "token" | "prefix" | "dynamic";
   token: string;
   line: number;
 }
 
-/** Drop `${...}` interpolations from a template literal; tokens touching one are partial, so they are dropped too. */
-function staticTemplateTokens(body: string): string[] {
-  let out = "";
-  for (let i = 0; i < body.length; i++) {
-    if (body[i] === "$" && body[i + 1] === "{") {
-      let depth = 0;
+const isSpace = (c: string | undefined) => c === undefined || /\s/.test(c);
+
+/**
+ * Walks one JS expression starting at `i` (just after an opening `{` or `${`) up to its matching `}`.
+ * Collects every string literal (so ternary / && / || branches are covered) and every template literal's static
+ * parts. Literals that are operands of ==, ===, !=, !== are comparisons, not class names, and are skipped.
+ */
+function walkExpr(src: string, start: number, out: { text: string; edge: "" | "prefix" }[], seen: { literals: number }): number {
+  let depth = 0;
+  let i = start;
+  const pushLiteral = (body: string, from: number, to: number) => {
+    const before = src.slice(0, from).trimEnd();
+    const after = src.slice(to).trimStart();
+    if (/[!=]==?$/.test(before) || /^[!=]==?/.test(after)) return;
+    seen.literals++;
+    for (const t of body.split(/\s+/).filter(Boolean)) out.push({ text: t, edge: "" });
+  };
+  while (i < src.length) {
+    const c = src[i]!;
+    if (c === '"' || c === "'") {
       let j = i + 1;
-      for (; j < body.length; j++) {
-        if (body[j] === "{") depth++;
-        else if (body[j] === "}" && --depth === 0) break;
-      }
-      out += "\u0000";
-      i = j;
-    } else out += body[i];
+      while (j < src.length && src[j] !== c) j += src[j] === "\\" ? 2 : 1;
+      pushLiteral(src.slice(i + 1, j), i, j + 1);
+      i = j + 1;
+    } else if (c === "`") {
+      i = walkTemplate(src, i + 1, out, seen);
+    } else if (c === "{") {
+      depth++;
+      i++;
+    } else if (c === "}") {
+      if (depth === 0) return i;
+      depth--;
+      i++;
+    } else i++;
   }
-  return out.split(/\s+/).filter((t) => t && !t.includes("\u0000"));
+  return i;
+}
+
+/** Walks a template literal body starting after the opening backtick; returns the index after the closing one. */
+function walkTemplate(src: string, start: number, out: { text: string; edge: "" | "prefix" }[], seen: { literals: number }): number {
+  const parts: { static: string; interpAfter: boolean }[] = [];
+  let buf = "";
+  let i = start;
+  while (i < src.length && src[i] !== "`") {
+    if (src[i] === "\\") {
+      buf += src[i + 1] ?? "";
+      i += 2;
+    } else if (src[i] === "$" && src[i + 1] === "{") {
+      parts.push({ static: buf, interpAfter: true });
+      buf = "";
+      i = walkExpr(src, i + 2, out, seen) + 1;
+    } else buf += src[i++];
+  }
+  parts.push({ static: buf, interpAfter: false });
+  seen.literals++;
+  parts.forEach((p, k) => {
+    const tokens = p.static.split(/\s+/).filter(Boolean);
+    const touchesPrev = k > 0 && !isSpace(p.static[0]);
+    const touchesNext = p.interpAfter && !isSpace(p.static[p.static.length - 1]);
+    tokens.forEach((t, n) => {
+      if (n === 0 && touchesPrev) return; // tail of an interpolated name: unscannable
+      if (n === tokens.length - 1 && touchesNext) out.push({ text: t, edge: "prefix" });
+      else out.push({ text: t, edge: "" });
+    });
+  });
+  return i + 1;
 }
 
 export function scanClassNames(src: string): ClassUse[] {
   const uses: ClassUse[] = [];
   const lineAt = (idx: number) => src.slice(0, idx).split("\n").length;
-  const re = /className=(?:"([^"]*)"|\{\s*(?:"([^"]*)"|'([^']*)')\s*\}|\{\s*`((?:[^`\\]|\\.)*?)`\s*\})/g;
-  for (const m of src.matchAll(re)) {
+  for (const m of src.matchAll(/className=/g)) {
+    const at = (m.index ?? 0) + "className=".length;
     const line = lineAt(m.index ?? 0);
-    const plain = m[1] ?? m[2] ?? m[3];
-    const tokens = plain !== undefined ? plain.split(/\s+/).filter(Boolean) : staticTemplateTokens(m[4] ?? "");
-    for (const token of tokens) uses.push({ token, line });
+    const out: { text: string; edge: "" | "prefix" }[] = [];
+    const seen = { literals: 0 };
+    let exprText = "";
+    if (src[at] === '"') {
+      const end = src.indexOf('"', at + 1);
+      for (const t of src.slice(at + 1, end).split(/\s+/).filter(Boolean)) out.push({ text: t, edge: "" });
+      seen.literals++;
+    } else if (src[at] === "{") {
+      const end = walkExpr(src, at + 1, out, seen);
+      exprText = src.slice(at + 1, end).trim();
+    } else continue;
+    for (const o of out) uses.push({ kind: o.edge === "prefix" ? "prefix" : "token", token: o.text, line });
+    if (seen.literals === 0) uses.push({ kind: "dynamic", token: exprText, line });
   }
   return uses;
 }
 
+/** Class names that appear in selector position (the text before a `{`), so url(x.png) and values are not collected. */
 export function cssClassNames(css: string): Set<string> {
   const text = stripCssComments(css).text;
   const names = new Set<string>();
-  for (const m of text.matchAll(/\.([A-Za-z_][\w-]*)/g)) names.add(m[1]!);
+  for (const sel of text.matchAll(/([^{};]+)\{/g)) {
+    for (const m of sel[1]!.matchAll(/\.([A-Za-z_][\w-]*)/g)) names.add(m[1]!);
+  }
   return names;
 }

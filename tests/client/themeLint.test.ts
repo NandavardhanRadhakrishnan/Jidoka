@@ -220,25 +220,72 @@ const MARKER_ONLY = new Set<string>([
   "tool-name",
 ]);
 
+// Dynamic forms in src/client/*.tsx and how each is covered:
+//  - `${cond ? "a" : ""}` / ternary / && / || branches: every string literal is scanned as a class token.
+//  - `head-${x}` (static head touching an interpolation): checked as a prefix, some defined class must start with it
+//    (in the tree today: kind-, tone-, provenance-, plus names like poll-status / out-row / thread-pass whose
+//    interpolation adds a modifier).
+//  - className={expr} with no string literal at all (identifier or call): unscannable, so it fails unless listed
+//    in DYNAMIC_OK by exact expression text. None exist today.
+const DYNAMIC_OK = new Set<string>([]);
+
+function danglingClasses(file: string, src: string, defined: Set<string>): string[] {
+  const out: string[] = [];
+  for (const u of scanClassNames(src)) {
+    const where = `${file}:${u.line}`;
+    if (u.kind === "token" && !defined.has(u.token) && !MARKER_ONLY.has(u.token)) out.push(`${where}: [undefined class] ${u.token}`);
+    else if (u.kind === "prefix" && ![...defined].some((c) => c.startsWith(u.token))) out.push(`${where}: [no class starts with] ${u.token}`);
+    else if (u.kind === "dynamic" && !DYNAMIC_OK.has(u.token)) out.push(`${where}: [unscannable className] ${u.token}`);
+  }
+  return out;
+}
+
 describe("dangling classNames", () => {
-  test("every static className token in src/client/*.tsx is defined in modernist.css", () => {
+  test("every statically knowable className token in src/client/*.tsx is defined in modernist.css", () => {
     const defined = cssClassNames(css);
     const offenders: string[] = [];
     for (const f of readdirSync(CLIENT).filter((n) => n.endsWith(".tsx")).sort()) {
-      for (const u of scanClassNames(readFileSync(join(CLIENT, f), "utf8"))) {
-        if (!defined.has(u.token) && !MARKER_ONLY.has(u.token)) offenders.push(`src/client/${f}:${u.line}: [undefined class] ${u.token}`);
-      }
+      offenders.push(...danglingClasses(`src/client/${f}`, readFileSync(join(CLIENT, f), "utf8"), defined));
     }
     expect(offenders.join("\n")).toBe("");
   });
 
-  test("scanner: finds literal, braced-literal and template tokens, skips interpolation", () => {
-    const src = [
-      '<a className="x y" />',
-      "<a className={'z'} />",
-      '<a className={`p q-${n} ${c ? "no" : ""} r`} />',
+  test("scanner: reports undefined classes in literals, ternary branches and interpolations", () => {
+    const defined = new Set(["ok", "also-ok", "tone-a"]);
+    const bad = [
+      '<a className="ok nope1" />',
+      "<a className={'nope2'} />",
+      '<a className={c ? "ok" : "nope3"} />',
+      '<a className={c && "nope4 ok"} />',
+      '<a className={`ok ${c ? "nope5" : ""} ${d ? " nope6" : ""}`} />',
+      "<a className={`nope-${x}`} />",
+      "<a className={kindClass(x)} />",
     ].join("\n");
-    expect(scanClassNames(src).map((u) => u.token)).toEqual(["x", "y", "z", "p", "r"]);
-    expect([...cssClassNames("/* .no */ .a-b:hover, .c.d { width: 0.5px }")].sort()).toEqual(["a-b", "c", "d"]);
+    expect(danglingClasses("f", bad, defined)).toEqual([
+      "f:1: [undefined class] nope1",
+      "f:2: [undefined class] nope2",
+      "f:3: [undefined class] nope3",
+      "f:4: [undefined class] nope4",
+      "f:5: [undefined class] nope5",
+      "f:5: [undefined class] nope6",
+      "f:6: [no class starts with] nope-",
+      "f:7: [unscannable className] kindClass(x)",
+    ]);
+  });
+
+  test("scanner: accepts defined classes, prefixes and comparison operands", () => {
+    const defined = new Set(["ok", "also-ok", "tone-a"]);
+    const good = [
+      '<a className="ok also-ok" />',
+      '<a className={c ? "ok" : "also-ok"} />',
+      '<a className={`ok ${c ? "also-ok" : ""} tone-${t}`} />',
+      '<a className={s === "weird" ? "ok" : ""} />',
+    ].join("\n");
+    expect(danglingClasses("f", good, defined)).toEqual([]);
+  });
+
+  test("cssClassNames: only class selectors, not url() or values", () => {
+    const names = [...cssClassNames("/* .no */ .a-b:hover, .c.d { background: url(x.png); width: 0.5px } @media (min-width: 1px) { .e { top: 0 } }")].sort();
+    expect(names).toEqual(["a-b", "c", "d", "e"]);
   });
 });
