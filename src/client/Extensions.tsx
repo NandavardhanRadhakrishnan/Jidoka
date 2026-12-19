@@ -958,8 +958,8 @@ export function Extensions({ onFailedTotalChange }: { onFailedTotalChange?: (tot
   }
 
   return (
-    <div style={{ padding: "18px 20px 48px", maxWidth: 980 }}>
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+    <div className="page-screen">
+      <div className="toolbar-end">
         <button className="btn btn-secondary" onClick={rescan}>
           Rescan
         </button>
@@ -990,21 +990,21 @@ export function Extensions({ onFailedTotalChange }: { onFailedTotalChange?: (tot
 
       <hr className="hr" />
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 280px", gap: 24, marginTop: 6 }}>
+      <div className="draft-grid">
         <div>
-          <h5 style={{ marginBottom: 6 }}>Describe a source you don't have</h5>
-          <p className="text-muted" style={{ maxWidth: "58ch", fontSize: 12.5 }}>
+          <h5>Describe a source you don't have</h5>
+          <p className="text-muted text-sm" style={{ maxWidth: "58ch" }}>
             An agent writes the connector, then shows you its manifest and the calls it makes. It stays sandboxed
             with no credentials until you approve it.
           </p>
           <textarea
-            className="input"
-            style={{ minHeight: 76, fontSize: 13 }}
+            className="input text-md"
+            style={{ minHeight: 76 }}
             placeholder="e.g. poll the Zendesk views I own every 5 minutes and make a task per unassigned ticket"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
-          <button className="btn btn-primary" style={{ marginTop: 8 }} disabled={generating || !description.trim()} onClick={generate}>
+          <button className="btn btn-primary follow-up" disabled={generating || !description.trim()} onClick={generate}>
             {generating ? "Generating…" : "Generate connector"}
           </button>
 
@@ -1029,9 +1029,9 @@ export function Extensions({ onFailedTotalChange }: { onFailedTotalChange?: (tot
             </div>
           )}
         </div>
-        <div style={{ borderLeft: "2px solid var(--color-divider)", paddingLeft: 16 }}>
-          <h6 style={{ marginBottom: 8 }}>Review gate</h6>
-          <ol style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: "var(--color-neutral-800)", lineHeight: 1.7 }}>
+        <div className="review-gate">
+          <h6>Review gate</h6>
+          <ol className="review-gate-list">
             <li>read the manifest</li>
             <li>see every endpoint it calls</li>
             <li>then hand it credentials</li>

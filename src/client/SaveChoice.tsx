@@ -61,13 +61,13 @@ export function SaveChoice({
         <p className="dialog-body">Should every task of this type run it, or only this one?</p>
         {children}
         {required.length > 0 && (
-          <label className="field" style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
-            <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} style={{ marginTop: 3 }} />
-            <span style={{ fontSize: 13 }}>
+          <label className="field ack-label">
+            <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} className="ack-checkbox" />
+            <span className="text-md">
               I&apos;ve reviewed the write actions this rule can take:
-              <span style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+              <span className="ack-tools">
                 {required.map((tool) => (
-                  <span key={tool} className="tag tag-outline mono" style={{ fontSize: 10, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <span key={tool} className="tag tag-outline mono tag-compact">
                     {splitToolName(tool).tool}
                     <span className="perm-badge perm-write">write</span>
                   </span>

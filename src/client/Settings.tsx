@@ -147,7 +147,7 @@ export function Settings() {
 
       <section>
         <h6>Agent backend</h6>
-        <div style={{ display: "flex", gap: 22, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div className="radio-row">
           <label className="radio">
             <input type="radio" name="runner" checked={agentRunner === "in-process"} onChange={() => setAgentRunner("in-process")} />
             <span className="dot" />
@@ -159,7 +159,7 @@ export function Settings() {
             <span>agent-sdk — CLI subscription, 1 run</span>
           </label>
         </div>
-        <div className="settings-grid" style={{ marginTop: 12 }}>
+        <div className="settings-grid follow-up-roomy">
           <div className="field">
             <label>Model</label>
             <input className="input" value={agentModel} onChange={(e) => setAgentModel(e.target.value)} />
@@ -212,7 +212,7 @@ export function Settings() {
                   />
                 </td>
                 <td>
-                  <button className="btn btn-ghost" style={{ fontSize: 12, padding: 0 }} onClick={() => setMcpRows(mcpRows.filter((_, i) => i !== index))}>
+                  <button className="btn btn-ghost btn-compact-sm" onClick={() => setMcpRows(mcpRows.filter((_, i) => i !== index))}>
                     Remove
                   </button>
                 </td>
@@ -220,7 +220,7 @@ export function Settings() {
             ))}
           </tbody>
         </table>
-        <button className="btn btn-secondary" style={{ marginTop: 10 }} onClick={() => setMcpRows([...mcpRows, { name: "", command: "", args: "" }])}>
+        <button className="btn btn-secondary follow-up" onClick={() => setMcpRows([...mcpRows, { name: "", command: "", args: "" }])}>
           Add server
         </button>
       </section>
@@ -266,7 +266,7 @@ export function Settings() {
       {error && <p className="error-text">{error}</p>}
       {saved && <p className="text-muted">Saved — restart the server for this to take effect.</p>}
 
-      <button className="btn btn-primary" style={{ alignSelf: "flex-start", marginTop: 8 }} disabled={busy} onClick={() => void save()}>
+      <button className="btn btn-primary self-start follow-up" disabled={busy} onClick={() => void save()}>
         {busy ? "Saving…" : "Save"}
       </button>
     </div>

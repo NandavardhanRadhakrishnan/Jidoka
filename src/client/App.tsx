@@ -116,7 +116,7 @@ export function App() {
             <Icon name="panel" size={17} />
           </button>
           {railOpen && (
-            <span style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+            <span className="row-gap-2 row-baseline">
               <span className="rail-wordmark">JIDOKA</span>
               <span className="mono rail-badge">local</span>
             </span>
@@ -171,7 +171,7 @@ export function App() {
             </>
           ) : (
             <>
-              <button className="rail-toggle" title="New task" onClick={() => setModal("newtask")} style={{ border: "1px solid var(--color-divider)" }}>
+              <button className="rail-toggle rail-toggle-bordered" title="New task" onClick={() => setModal("newtask")}>
                 <Icon name="plus" size={16} />
               </button>
               <span className="rail-closed-dot" title="live" />
