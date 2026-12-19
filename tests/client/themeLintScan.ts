@@ -13,6 +13,8 @@ export interface CssDecl {
   value: string;
   selector: string;
   inRoot: boolean;
+  /** Identifies the innermost `{...}` block the declaration sits in (one CSS rule). */
+  ruleId: number;
 }
 
 /** Blank out comments (keeping newlines) and report lines carrying `theme-fixed:`. */
@@ -53,6 +55,8 @@ export function parseCssDecls(css: string): { decls: CssDecl[]; fixedLines: Set<
   const { text, fixedLines } = stripCssComments(css);
   const decls: CssDecl[] = [];
   const stack: string[] = [];
+  const ids: number[] = [];
+  let nextId = 0;
   let buf = "";
   let bufLine = 1;
   let line = 1;
@@ -71,6 +75,7 @@ export function parseCssDecls(css: string): { decls: CssDecl[]; fixedLines: Set<
       value: m[2]!.replace(/\s+/g, " ").trim(),
       selector: stack[stack.length - 1] ?? "",
       inRoot: stack.some((s) => /^(?::root\b|:where\(\s*:root\s*\))/.test(s)),
+      ruleId: ids[ids.length - 1] ?? -1,
     });
   };
 
@@ -92,12 +97,14 @@ export function parseCssDecls(css: string): { decls: CssDecl[]; fixedLines: Set<
     if (ch === ")") paren = Math.max(0, paren - 1);
     if (paren === 0 && ch === "{") {
       stack.push(buf.replace(/\s+/g, " ").trim());
+      ids.push(nextId++);
       buf = "";
       continue;
     }
     if (paren === 0 && ch === "}") {
       flush();
       stack.pop();
+      ids.pop();
       continue;
     }
     if (paren === 0 && ch === ";") {
@@ -142,6 +149,19 @@ export function scanCss(css: string): Finding[] {
     }
     if (/^(padding|margin)(-[a-z]+)?$/.test(d.prop) || /^(gap|row-gap|column-gap)$/.test(d.prop)) {
       if (nonZeroPx(v)) add("literal px spacing");
+    }
+  }
+  // A full-box `border:` draws a box, and every box takes the theme's radius (a token, 0 or 50%,
+  // which the rule above checks). One-sided borders (border-left...) and border: 0 / none are exempt;
+  // a deliberate square says so with /* theme-fixed: reason */ on or above the border line.
+  const byRule = new Map<number, CssDecl[]>();
+  for (const d of decls) if (!d.inRoot) byRule.set(d.ruleId, [...(byRule.get(d.ruleId) ?? []), d]);
+  for (const rule of byRule.values()) {
+    const border = rule.find((d) => d.prop === "border" && !/^(0|none)(\s|$)/.test(d.value));
+    if (!border || fixedLines.has(border.line) || fixedLines.has(border.line - 1)) continue;
+    if (rule.some((d) => d.prop === "border-width" && /^0(px)?$/.test(d.value))) continue;
+    if (!rule.some((d) => d.prop === "border-radius")) {
+      found.push({ line: border.line, rule: "border without border-radius", snippet: `${border.selector} { border: ${border.value} }` });
     }
   }
   return found.sort((a, b) => a.line - b.line);

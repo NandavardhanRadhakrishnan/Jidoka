@@ -111,6 +111,38 @@ describe("scanner self-tests", () => {
     expect(rules(src)).toEqual(["8:hex color"]);
   });
 
+  test("scanner flags a full-box border with no border-radius in the same rule", () => {
+    const src = [
+      ".a { border: var(--border-width) solid var(--c); }", // 1: flagged
+      ".b { border: 1px dashed red; padding: 0; }", // 2: flagged
+      ".c {", // 3
+      "  background: var(--x);", // 4
+      "  border: var(--border-width) solid var(--c);", // 5: flagged on the border line
+      "}",
+      "@media (max-width: 1px) { .d { border: 2px solid var(--c); } }", // 7: flagged inside at-rules too
+      ".e { border-radius: var(--radius-md); }\n.e { border: 1px solid var(--c); }", // 9: radius in another rule does not count
+    ].join("\n");
+    expect(rules(src).filter((r) => r.endsWith("border without border-radius"))).toEqual([
+      "1:border without border-radius",
+      "2:border without border-radius",
+      "5:border without border-radius",
+      "7:border without border-radius",
+      "9:border without border-radius",
+    ]);
+  });
+
+  test("scanner accepts a border with a radius, one-sided borders, border: 0/none and theme-fixed squares", () => {
+    const src = `.a { border: var(--border-width) solid var(--c); border-radius: var(--radius-sm); }
+      .b { border-radius: 0; border: 1px solid var(--c); }
+      .c { border: 1px solid var(--c); border-radius: 50%; }
+      .d { border: 0; } .e { border: none; } .f { border-left: 3px solid var(--c); border-top: 1px solid var(--c); }
+      .g { border: 1px solid var(--c); border-width: 0; }
+      .h { border: 1px solid var(--c); /* theme-fixed: full-bleed table frame */ }
+      /* theme-fixed: square by design */
+      .i { border: 1px solid var(--c); }`;
+    expect(scanCss(src)).toEqual([]);
+  });
+
   test("scanner reads :root tokens, last write wins", () => {
     expect(parseRootTokens(":root{--a:1;\n--b:  x  y;}\n.z{--c:2}\n:root{--a:3}")).toEqual({ "--a": "3", "--b": "x y" });
     expect(parseRootTokens(":where(:root){--a:1}")).toEqual({ "--a": "1" });
