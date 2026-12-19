@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOKENS } from "../../src/domain/theme";
-import { cssClassNames, formatFindings, parseRootTokens, scanClassNames, scanCss, scanTsx } from "./themeLintScan";
+import { cssClassNames, formatFindings, parseRootTokens, scanClassNames, scanCss, scanTsx, stripCssComments } from "./themeLintScan";
 
 const CLIENT = join(import.meta.dir, "../../src/client");
 const CSS_FILE = "src/client/modernist.css";
@@ -28,6 +28,12 @@ describe("modernist.css tokens", () => {
         problems.push(`${CSS_FILE}: ${name} is ${root[name]} but registry default is ${def.default}`);
     }
     expect(problems.join("\n")).toBe("");
+  });
+
+  test("modernist.css declares its defaults under :where(:root) so /api/theme.css wins in any <head> order", () => {
+    const { text } = stripCssComments(css);
+    expect(text).toMatch(/:where\(:root\)\s*\{/);
+    expect(text).not.toMatch(/(^|[\s,}]):root\s*\{/);
   });
 });
 
@@ -107,6 +113,7 @@ describe("scanner self-tests", () => {
 
   test("scanner reads :root tokens, last write wins", () => {
     expect(parseRootTokens(":root{--a:1;\n--b:  x  y;}\n.z{--c:2}\n:root{--a:3}")).toEqual({ "--a": "3", "--b": "x y" });
+    expect(parseRootTokens(":where(:root){--a:1}")).toEqual({ "--a": "1" });
   });
 
   test("scanner flags themeable inline style keys, allows geometry, reports line", () => {

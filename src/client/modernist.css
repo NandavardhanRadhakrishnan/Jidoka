@@ -1,6 +1,8 @@
 @import url("https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap");
 
-:root {
+/* Defaults at zero specificity: the active theme's `:root{...}` (/api/theme.css)
+   overrides them wherever it sits in <head> (the bundler moves this sheet last). */
+:where(:root) {
   --color-bg: #f3f2f2;
   --color-surface: #eae9e9;
   --color-text: #201e1d;

@@ -70,7 +70,7 @@ export function parseCssDecls(css: string): { decls: CssDecl[]; fixedLines: Set<
       prop: m[1]!.toLowerCase(),
       value: m[2]!.replace(/\s+/g, " ").trim(),
       selector: stack[stack.length - 1] ?? "",
-      inRoot: stack.some((s) => /^:root\b/.test(s)),
+      inRoot: stack.some((s) => /^(?::root\b|:where\(\s*:root\s*\))/.test(s)),
     });
   };
 
