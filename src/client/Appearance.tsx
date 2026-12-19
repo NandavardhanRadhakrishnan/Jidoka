@@ -30,12 +30,27 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
-function TokenEditor({ theme, onSaved, onError }: { theme: ThemeRow; onSaved: (t: ThemeRow, ignored: string[]) => void; onError: (m: string) => void }) {
+function initialValues(theme: ThemeRow): Record<string, string> {
+  return Object.fromEntries(Object.entries(TOKENS).map(([k, d]) => [k, theme.tokens[k] ?? d.default]));
+}
+
+function TokenEditor({
+  theme,
+  isActive,
+  onSaved,
+  onError,
+  onDirtyChange,
+}: {
+  theme: ThemeRow;
+  isActive: boolean;
+  onSaved: (t: ThemeRow, ignored: string[]) => void;
+  onError: (m: string) => void;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   const readOnly = theme.bundled === true;
   const [name, setName] = useState(theme.name);
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(Object.entries(TOKENS).map(([k, d]) => [k, theme.tokens[k] ?? d.default])),
-  );
+  const [values, setValues] = useState<Record<string, string>>(() => initialValues(theme));
+  const [base, setBase] = useState({ name: theme.name, values: initialValues(theme) });
   const [busy, setBusy] = useState(false);
   const touched = useRef(new Set<string>());
 
@@ -44,13 +59,28 @@ function TokenEditor({ theme, onSaved, onError }: { theme: ThemeRow; onSaved: (t
     [values],
   );
 
+  const dirty = name !== base.name || Object.keys(values).some((k) => values[k] !== base.values[k]);
+  useEffect(() => onDirtyChange(dirty), [dirty]);
+
+  function clearPreview() {
+    clearTokensLive([...touched.current]);
+    touched.current.clear();
+  }
+
+  // The inline preview must never outlive the editor (switch, unmount).
   useEffect(
     () => () => {
-      clearTokensLive([...touched.current]);
-      touched.current.clear();
+      clearPreview();
+      onDirtyChange(false);
     },
     [],
   );
+
+  function revert() {
+    clearPreview();
+    setValues(base.values);
+    setName(base.name);
+  }
 
   function change(token: string, value: string) {
     setValues((v) => ({ ...v, [token]: value }));
@@ -68,6 +98,11 @@ function TokenEditor({ theme, onSaved, onError }: { theme: ThemeRow; onSaved: (t
     try {
       const tokens = Object.fromEntries(Object.entries(values).filter(([k, v]) => TOKENS[k]!.default !== v));
       const { theme: saved, ignored } = await api.themeUpdate(theme.id, { name: name.trim() || theme.name, tokens });
+      // For the active theme, swap in the refreshed CSS first so clearing the
+      // inline preview causes no flash; a non-active theme's preview is cleared too.
+      if (isActive) await refreshThemeCss();
+      clearPreview();
+      setBase({ name: name.trim() || theme.name, values });
       onSaved(saved, ignored);
     } catch (e) {
       onError(message(e));
@@ -80,8 +115,8 @@ function TokenEditor({ theme, onSaved, onError }: { theme: ThemeRow; onSaved: (t
     <div className="token-editor">
       {readOnly && <p className="text-muted">Bundled themes are read-only. Duplicate it to customise.</p>}
       <div className="field">
-        <label>Name</label>
-        <input className="input" value={name} disabled={readOnly} maxLength={60} onChange={(e) => setName(e.target.value)} />
+        <label htmlFor="theme-name">Name</label>
+        <input id="theme-name" className="input" value={name} disabled={readOnly} maxLength={60} onChange={(e) => setName(e.target.value)} />
       </div>
       {KIND_ORDER.map((kind) => {
         const names = Object.keys(TOKENS).filter((k) => TOKENS[k]!.kind === kind);
@@ -105,6 +140,7 @@ function TokenEditor({ theme, onSaved, onError }: { theme: ThemeRow; onSaved: (t
                   />
                   <button
                     className="btn btn-ghost btn-compact"
+                    aria-label={`Reset ${token}`}
                     disabled={readOnly || values[token] === def.default}
                     onClick={() => change(token, def.default)}
                   >
@@ -118,9 +154,14 @@ function TokenEditor({ theme, onSaved, onError }: { theme: ThemeRow; onSaved: (t
         );
       })}
       {!readOnly && (
-        <button className="btn btn-primary self-start follow-up" disabled={busy || invalid.size > 0} onClick={() => void save()}>
-          {busy ? "Saving…" : "Save theme"}
-        </button>
+        <div className="row-gap-2 follow-up">
+          <button className="btn btn-primary" disabled={busy || invalid.size > 0 || !dirty} onClick={() => void save()}>
+            {busy ? "Saving…" : "Save theme"}
+          </button>
+          <button className="btn btn-secondary" disabled={busy || !dirty} onClick={revert}>
+            Revert
+          </button>
+        </div>
       )}
     </div>
   );
@@ -132,6 +173,7 @@ export function Appearance() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   async function load(select?: string) {
@@ -151,7 +193,7 @@ export function Appearance() {
     return (
       <section>
         <h6>Appearance</h6>
-        <p className="text-muted">{error ?? "Loading…"}</p>
+        <p className="text-muted" role={error ? "alert" : "status"}>{error ?? "Loading…"}</p>
       </section>
     );
   }
@@ -214,6 +256,7 @@ export function Appearance() {
           <button
             key={t.id}
             className={t.id === selected?.id ? "theme-option active" : "theme-option"}
+            aria-pressed={t.id === selected?.id}
             onClick={() => setSelectedId(t.id)}
           >
             <span>{t.name}</span>
@@ -241,7 +284,8 @@ export function Appearance() {
           <>
             <button
               className="btn btn-primary"
-              disabled={busy || selected.id === activeId}
+              disabled={busy || dirty || selected.id === activeId}
+              title={dirty ? "Save or revert your edits first" : undefined}
               onClick={() => void activate(selected.id)}
             >
               Use this theme
@@ -265,21 +309,20 @@ export function Appearance() {
           </>
         )}
       </div>
-      {error && <p className="error-text">{error}</p>}
-      {notice && <p className="text-muted">{notice}</p>}
+      {error && <p className="error-text" role="alert">{error}</p>}
+      {notice && <p className="text-muted" role="status">{notice}</p>}
       {selected && (
         <TokenEditor
           key={selected.id}
           theme={selected}
+          isActive={selected.id === activeId}
+          onDirtyChange={setDirty}
           onError={setError}
           onSaved={(saved, ignored) => {
             setNotice(ignoredNotice(ignored) ?? "Saved.");
             setError(null);
-            void (async () => {
-              // The live preview is inline; clear it once the saved CSS is applied.
-              if (saved.id === activeId) await refreshThemeCss();
-              await load(saved.id);
-            })();
+            // The editor already applied the refreshed CSS and cleared its preview.
+            void load(saved.id);
           }}
         />
       )}
