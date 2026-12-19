@@ -9,10 +9,11 @@ import { assigneeLabel } from "./roster";
 import type { Roster } from "../domain/roster";
 import { Icon, sourceIcon } from "./icons";
 
+/** Class that sets --tone (see .lane-tone-* in modernist.css). */
 function laneTone(lane: "needs" | "running" | "waiting" | "settled", failed: boolean): string {
-  if (lane === "needs") return failed ? "var(--color-accent-800)" : "var(--color-accent)";
-  if (lane === "running" || lane === "waiting") return "var(--color-neutral-800)";
-  return "var(--color-neutral-500)";
+  if (lane === "needs") return failed ? "lane-tone-failed" : "lane-tone-attention";
+  if (lane === "running" || lane === "waiting") return "lane-tone-active";
+  return "lane-tone-settled";
 }
 
 function TaskCard({
@@ -91,14 +92,14 @@ function TaskCard({
   const dedupRationale = typeof task.context.dedupRationale === "string" ? task.context.dedupRationale : null;
 
   return (
-    <article className="task-card">
-      <div className="gutter" style={{ background: tone }} />
+    <article className={`task-card ${tone}`}>
+      <div className="gutter" />
       <div className="body">
         <div className="top-row">
-          <span className="mono state-label" style={{ color: tone }}>
+          <span className="mono state-label">
             {STATE_LABEL[task.state]}
           </span>
-          <span className="mono age" style={{ color: "var(--color-neutral-600)" }}>
+          <span className="mono age">
             {taskAge(task.createdAt)}
           </span>
         </div>
@@ -107,7 +108,7 @@ function TaskCard({
         </button>
         <div className="meta-row">
           <Icon name={sourceIcon(task.sourceId)} size={13} />
-          <span className="mono" style={{ marginRight: 4 }}>
+          <span className="mono source">
             {task.sourceId}
           </span>
           <span>{typeName}</span>
@@ -153,7 +154,7 @@ function TaskCard({
               Step {chainStop.index} of {chainStop.total} failed: {chainStop.title}
             </div>
             <div className="chain-stop-reason">{chainStop.reason}</div>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div className="row-gap-2">
               <button className="btn btn-primary" disabled={busy} onClick={() => runChain(() => api.chainRetry(task.id))}>
                 Retry
               </button>
@@ -184,7 +185,7 @@ function TaskCard({
         )}
 
         {task.state === "needs_type_confirmation" && !triaging && (
-          <button className="btn btn-primary" style={{ alignSelf: "flex-start", padding: "5px 10px", fontSize: 12 }} onClick={() => setTriaging(true)}>
+          <button className="btn btn-primary btn-sm self-start" onClick={() => setTriaging(true)}>
             Which type?
           </button>
         )}
@@ -214,13 +215,12 @@ function TaskCard({
                 <span className="desc">{c.description}</span>
               </button>
             ))}
-            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-              <button className="btn btn-ghost" style={{ fontSize: 11, padding: 0 }} onClick={onOpen}>
+            <div className="row-gap-3">
+              <button className="btn btn-ghost btn-compact" onClick={onOpen}>
                 Read the whole task
               </button>
               <button
-                className="btn btn-ghost"
-                style={{ fontSize: 11, padding: 0, color: "var(--color-neutral-700)" }}
+                className="btn btn-ghost btn-quiet"
                 onClick={() => setTriaging(false)}
               >
                 Later
@@ -235,7 +235,7 @@ function TaskCard({
               This looks like it might be the same as "{dedupCandidate.title}"
               {dedupRationale ? ` — ${dedupRationale}` : ""}.
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div className="row-gap-2">
               <button
                 className="btn btn-primary"
                 disabled={busy}
@@ -265,15 +265,14 @@ function TaskCard({
                 No, keep separate
               </button>
             </div>
-            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+            <div className="row-gap-3">
               <button
-                className="btn btn-ghost"
-                style={{ fontSize: 11, padding: 0 }}
+                className="btn btn-ghost btn-compact"
                 onClick={() => onOpenTask(dedupCandidate)}
               >
                 View original task →
               </button>
-              <button className="btn btn-ghost" style={{ fontSize: 11, padding: 0 }} onClick={onOpen}>
+              <button className="btn btn-ghost btn-compact" onClick={onOpen}>
                 Read the whole task
               </button>
             </div>
@@ -302,19 +301,19 @@ function TaskCard({
         )}
 
         {task.state === "needs_onboarding" && (
-          <button className="btn btn-primary" style={{ alignSelf: "flex-start", padding: "5px 10px", fontSize: 12 }} onClick={onOnboard}>
+          <button className="btn btn-primary btn-sm self-start" onClick={onOnboard}>
             Onboard this type
           </button>
         )}
 
         {task.state === "assigned_human" && task.assigneePersonId && (
-          <span className="mono" style={{ fontSize: 12 }}>
+          <span className="mono text-sm">
             {assigneeLabel(roster, task)}
           </span>
         )}
 
         {task.state === "assigned_human" && (
-          <button className="btn btn-secondary" style={{ alignSelf: "flex-start", padding: "5px 10px", fontSize: 12 }} onClick={onOpen}>
+          <button className="btn btn-secondary btn-sm self-start" onClick={onOpen}>
             Pick up
           </button>
         )}
@@ -378,14 +377,14 @@ export function SettledDateFilter({
 }) {
   return (
     <span className="date-range-filter">
-      <span className="mono" style={{ fontSize: 11, color: "var(--color-neutral-600)" }}>
+      <span className="mono caption">
         settled
       </span>
       <DateInput value={from} onChange={onFromChange} max={to || undefined} ariaLabel="Settled from date" />
       <span>–</span>
       <DateInput value={to} onChange={onToChange} min={from || undefined} ariaLabel="Settled to date" />
       {(from || to) && (
-        <button className="btn btn-ghost" style={{ fontSize: 11, padding: 0 }} onClick={onClear}>
+        <button className="btn btn-ghost btn-compact" onClick={onClear}>
           Clear
         </button>
       )}
@@ -428,11 +427,11 @@ export function Board({
         const tone = laneTone(lane.key, false);
         return (
           <section key={lane.key} className="board-lane">
-            <div className="board-lane-head" style={{ borderBottomColor: tone }}>
-              <span className="name" style={{ color: tone }}>
+            <div className={`board-lane-head ${tone}`}>
+              <span className="name">
                 {lane.label}
               </span>
-              <span className="mono" style={{ fontSize: 12, color: tone }}>
+              <span className="mono count text-sm">
                 {laneTasks.length}
               </span>
               <span className="sub">{lane.sub}</span>

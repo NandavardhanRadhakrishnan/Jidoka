@@ -1,7 +1,8 @@
 import type { RuleStep } from "../domain/rule";
 import type { ToolSpec } from "../ai/provider";
 import { splitToolName } from "../mcp/names";
-import { Icon, stepKindIcon, stepKindColors, toolPerm } from "./icons";
+import { Icon, stepKindIcon, toolPerm } from "./icons";
+import { kindClass } from "./StepList";
 
 type TypeName = { id: string; name: string };
 
@@ -66,7 +67,7 @@ function AgentToolTags({ step, tools }: { step: RuleStep; tools: ToolSpec[] }) {
         const spec = tools.find((t) => t.name === name);
         const perm = toolPerm(spec?.annotations);
         return (
-          <span key={name} className="tag tag-neutral mono" style={{ fontSize: 10, display: "inline-flex", alignItems: "center", gap: 4 }}>
+          <span key={name} className="tag tag-neutral mono tag-compact">
             {splitToolName(name).tool}
             <span className={`perm-badge ${perm.cls}`}>{perm.label}</span>
           </span>
@@ -81,7 +82,7 @@ function AssignOpenTags({ step }: { step: RuleStep }) {
   return (
     <span className="flow-step-tools">
       {step.open.map((t, i) => (
-        <span key={i} className="tag tag-outline mono" style={{ fontSize: 10 }}>
+        <span key={i} className="tag tag-outline mono tag-compact">
           {t.kind}
           {t.label ? `: ${t.label}` : ""}
         </span>
@@ -91,10 +92,9 @@ function AssignOpenTags({ step }: { step: RuleStep }) {
 }
 
 function FlowNode({ step, tools, types, onPick }: { step: RuleStep; tools: ToolSpec[]; types: TypeName[]; onPick: (id: string) => void }) {
-  const kc = stepKindColors(step.type);
   return (
     <button className="flow-step" onClick={() => onPick(step.id)}>
-      <span className="kind-tab" style={{ background: kc.bg, color: kc.fg }}>
+      <span className={`kind-tab ${kindClass(step.type)}`}>
         <Icon name={stepKindIcon(step.type)} size={16} />
         <span className="mono n">{step.type.toUpperCase()}</span>
       </span>
@@ -102,7 +102,7 @@ function FlowNode({ step, tools, types, onPick }: { step: RuleStep; tools: ToolS
         <span className="title">{stepTitle(step, types)}</span>
         {stepDetail(step) && <span className="detail">{stepDetail(step)}</span>}
         {stepOutput(step) && (
-          <span className="mono out" style={{ color: "var(--color-accent-700)" }}>
+          <span className="mono out">
             {stepOutput(step)}
           </span>
         )}
@@ -129,31 +129,27 @@ function CaseColumn({
   isDefault?: boolean;
 }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+    <div className="stack-2" style={{ minWidth: 0 }}>
       <span className={`tag ${isDefault ? "tag-neutral" : "tag-accent"} flow-case-label`}>{label}</span>
       {steps.length === 0 && (
-        <span className="text-muted" style={{ fontSize: 11 }}>
+        <span className="text-muted text-xs">
           (empty)
         </span>
       )}
       {steps.map((cs) => {
-        const kc = stepKindColors(cs.type);
         return (
           <button key={cs.id} className="flow-case-step" onClick={() => onPick(cs.id)}>
-            <span style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--color-neutral-700)" }}>
+            <span className="row-gap-1 text-soft">
               <Icon name={stepKindIcon(cs.type)} size={13} />
-              <span className="mono" style={{ fontSize: 9.5, letterSpacing: "0.08em" }}>
+              <span className="mono case-kind">
                 {cs.type.toUpperCase()}
               </span>
             </span>
-            <span style={{ fontFamily: "var(--font-heading)", fontWeight: 800, fontSize: 13 }}>{stepTitle(cs, types)}</span>
+            <span className="case-title">{stepTitle(cs, types)}</span>
             {stepDetail(cs) && (
-              <span style={{ fontSize: 11, color: "var(--color-neutral-700)", lineHeight: 1.4 }}>{stepDetail(cs)}</span>
+              <span className="case-detail">{stepDetail(cs)}</span>
             )}
-            <span
-              className="mono"
-              style={{ background: kc.bg, color: kc.fg, fontSize: 9, alignSelf: "flex-start", padding: "1px 5px" }}
-            >
+            <span className={`mono kind-chip ${kindClass(cs.type)}`}>
               {cs.type}
             </span>
             <AgentToolTags step={cs} tools={tools} />
@@ -188,7 +184,7 @@ export function RuleFlow({
             <div style={{ width: "100%" }}>
               <div className="flow-branch-head">
                 <span className="mono n">{i + 1} BRANCH ON</span>
-                <span className="mono" style={{ fontSize: 12 }}>
+                <span className="mono text-sm">
                   {step.on}
                 </span>
               </div>
