@@ -30,6 +30,18 @@ test("backslashes, unbalanced parens and unbalanced quotes are rejected for ever
   expect(css).toBe(":root{--radius-md:4px}");
 });
 
+test("square brackets must balance and nest with parentheses", () => {
+  expect(validateTokenValue("--font-body", "a[")).toBe(false);
+  expect(validateTokenValue("--font-body", "a]")).toBe(false);
+  expect(validateTokenValue("--shadow-sm", "0 0 1px red [")).toBe(false);
+  expect(validateTokenValue("--font-body", "a([)]")).toBe(false);
+  expect(validateTokenValue("--font-body", "a[(])")).toBe(false);
+  expect(validateTokenValue("--font-body", "[a]")).toBe(true);
+  expect(validateTokenValue("--font-body", "a([b])")).toBe(true);
+  expect(validateTokenValue("--font-body", '"a[", system-ui')).toBe(true); // quoted brackets are inert
+  expect(renderThemeCss({ "--font-heading": "a[", "--radius-md": "4px" })).toBe(":root{--radius-md:4px}");
+});
+
 test("unknown tokens are ignored, not rejected", () => {
   expect(sanitizeTokens({ "--nope": "1", "--radius-md": "6px" })).toEqual({
     tokens: { "--radius-md": "6px" },

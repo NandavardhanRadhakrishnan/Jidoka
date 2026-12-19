@@ -7,10 +7,10 @@ interface ThemeRow {
   data: string;
 }
 
-/** A row that no longer parses (hand-edited DB) is treated as absent. */
+/** A row that no longer parses (hand-edited DB) is treated as absent. The id and name columns always win over `data`. */
 function fromRow(row: ThemeRow): Theme | null {
   try {
-    const parsed = ThemeSchema.safeParse({ id: row.id, name: row.name, ...JSON.parse(row.data) });
+    const parsed = ThemeSchema.safeParse({ ...JSON.parse(row.data), id: row.id, name: row.name });
     return parsed.success ? parsed.data : null;
   } catch {
     return null;

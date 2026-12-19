@@ -119,18 +119,22 @@ const validateByKind = (def: TokenDef, v: string): boolean => {
   }
 };
 
-/** Parentheses must balance outside quotes and every quote must close. */
+/**
+ * Parentheses and square brackets must balance and nest properly outside quotes, and every quote
+ * must close (an unclosed `(`, `[` or quote would swallow the rest of the served stylesheet).
+ */
 function isBalanced(v: string): boolean {
-  let depth = 0;
+  const open: string[] = [];
   let quote: string | null = null;
   for (const ch of v) {
     if (quote) {
       if (ch === quote) quote = null;
     } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "(") depth++;
-    else if (ch === ")" && --depth < 0) return false;
+    else if (ch === "(" || ch === "[") open.push(ch);
+    else if (ch === ")" && open.pop() !== "(") return false;
+    else if (ch === "]" && open.pop() !== "[") return false;
   }
-  return depth === 0 && quote === null;
+  return open.length === 0 && quote === null;
 }
 
 export function validateTokenValue(name: string, value: string): boolean {

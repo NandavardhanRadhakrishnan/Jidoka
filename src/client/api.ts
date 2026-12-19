@@ -472,6 +472,6 @@ export const api = {
   themeCreate: (input: { name: string; tokens: Record<string, string> }) =>
     json<{ theme: Theme; ignored: string[] }>("/api/themes", { method: "POST", body: JSON.stringify(input) }),
   themeUpdate: (id: string, input: { name: string; tokens: Record<string, string> }) =>
-    json<{ theme: Theme; ignored: string[] }>(`/api/themes/${id}`, { method: "PUT", body: JSON.stringify(input) }),
-  themeDelete: (id: string) => json<{ ok: boolean }>(`/api/themes/${id}`, { method: "DELETE" }),
+    json<{ theme: Theme; ignored: string[] }>(`/api/themes/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
+  themeDelete: (id: string) => json<{ ok: boolean }>(`/api/themes/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

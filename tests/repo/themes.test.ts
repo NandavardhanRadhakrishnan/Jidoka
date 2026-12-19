@@ -29,6 +29,19 @@ test("saves, lists, reads and deletes a user theme", () => {
   expect(listUserThemes(db)).toEqual([]);
 });
 
+test("the id and name columns win over id/name inside a hand-edited data blob", () => {
+  const db = freshDb();
+  db.query("INSERT INTO themes (id, name, data) VALUES (?, ?, ?)").run(
+    "col-id",
+    "Column name",
+    JSON.stringify({ id: "data-id", name: "Data name", version: 1, tokens: { "--color-accent": "#112233" } }),
+  );
+  const expected = { id: "col-id", name: "Column name", version: 1, tokens: { "--color-accent": "#112233" } };
+  expect(getUserTheme(db, "col-id")).toEqual(expected);
+  expect(listUserThemes(db)).toEqual([expected]);
+  expect(getUserTheme(db, "data-id")).toBeNull();
+});
+
 test("corrupt stored rows are skipped by list and null from get", () => {
   const db = openDb(":memory:");
   migrate(db);
