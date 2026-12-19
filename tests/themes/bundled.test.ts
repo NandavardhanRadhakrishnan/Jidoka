@@ -43,7 +43,15 @@ test("rounded-soft changes radius and label transform", () => {
 test("theme ids are unique and each resolves", () => {
   const ids = BUNDLED_THEMES.map((t) => t.id);
   expect(new Set(ids).size).toBe(ids.length);
-  expect([...ids].sort()).toEqual(["dark-dense", "modernist", "rounded-soft"]);
+  expect([...ids].sort()).toEqual([
+    "dark-dense",
+    "high-contrast",
+    "midnight",
+    "modernist",
+    "paper",
+    "rounded-soft",
+    "terminal",
+  ]);
   for (const t of BUNDLED_THEMES) expect(getBundledTheme(t.id)).toBe(t);
 });
 

@@ -212,7 +212,7 @@ into Postman (it passes ids between requests for you).
 
 A theme is a JSON file, `{ "id"?: string, "name": string, "version": 1, "tokens": { ... } }`, where `tokens` maps CSS-variable names (e.g. `--color-accent`) to values. A partial theme is fine: tokens a theme leaves out fall back to the Modernist defaults, and unknown token names are ignored.
 
-Three themes are bundled: **Modernist** (the default), **Rounded Soft** and **Dark Dense**. Switch themes in Settings → Appearance. There you can also import a theme from a JSON file, export one, duplicate a theme to customise it, and edit a custom theme's tokens in the token editor. Bundled themes are read-only; duplicate one to change it.
+Seven themes are bundled: **Modernist** (the default), **Rounded Soft**, **Dark Dense**, **Midnight** (dark blue, rounded), **Paper** (warm light, nearly square), **Terminal** (black and green, monospace) and **High Contrast** (white and black, thick borders). Switch themes in Settings → Appearance. There you can also import a theme from a JSON file, export one, duplicate a theme to customise it, and edit a custom theme's tokens in the token editor. Bundled themes are read-only; duplicate one to change it.
 
 Token values are validated per token kind. Every value is rejected if it contains `url(`, `;`, `{` or `}`, `@import`, `<`, `/*`, a backslash, or unbalanced parentheses or quotes. `var()`, `calc()` and `color-mix()` are allowed where the token kind accepts them. Invalid tokens are dropped and reported as ignored.
 
