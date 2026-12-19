@@ -39,6 +39,8 @@
     "--radius-lg": "14px",
     "--shadow-sm": "0 1px 3px color-mix(in srgb, #5e574d 14%, transparent)",
     "--shadow-md": "0 4px 14px color-mix(in srgb, #5e574d 16%, transparent)",
-    "--shadow-lg": "0 14px 36px color-mix(in srgb, #5e574d 22%, transparent)"
+    "--shadow-lg": "0 14px 36px color-mix(in srgb, #5e574d 22%, transparent)",
+    "--font-heading": "\"Nunito\", system-ui, sans-serif",
+    "--font-body": "\"Nunito\", system-ui, sans-serif"
   }
 }

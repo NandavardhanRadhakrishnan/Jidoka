@@ -216,7 +216,7 @@ Seven themes are bundled: **Modernist** (the default), **Rounded Soft**, **Dark 
 
 Token values are validated per token kind. Every value is rejected if it contains `url(`, `;`, `{` or `}`, `@import`, `<`, `/*`, a backslash, or unbalanced parentheses or quotes. `var()`, `calc()` and `color-mix()` are allowed where the token kind accepts them. Invalid tokens are dropped and reported as ignored.
 
-Fonts: only Archivo is bundled. A theme can name other font families, but nothing loads them, so they render only if installed on the machine.
+Fonts: the stylesheet loads Archivo, Inter, Nunito, IBM Plex Sans, IBM Plex Mono, Source Serif 4 and Atkinson Hyperlegible from Google Fonts (a family downloads only when the active theme uses it). A theme can name any of these, or a font installed on the machine, in `--font-heading`, `--font-body` and `--font-mono`; a font that is neither loaded nor installed falls back to the system font. Weights must match what the font ships (Archivo, Inter, Nunito and Source Serif: 400/600/800; IBM Plex: 400/600; Atkinson Hyperlegible: 400/700). To use another web font, add it to the `@import` at the top of `src/client/modernist.css`.
 
 The token registry (names, kinds, validation) lives in `src/domain/theme.ts`; the default values are the `:root` block in `src/client/modernist.css`.
 

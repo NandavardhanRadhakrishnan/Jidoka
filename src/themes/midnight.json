@@ -42,6 +42,9 @@
     "--active-tint": "22%",
     "--shadow-sm": "0 1px 3px color-mix(in srgb, #000000 45%, transparent)",
     "--shadow-md": "0 4px 14px color-mix(in srgb, #000000 50%, transparent)",
-    "--shadow-lg": "0 14px 36px color-mix(in srgb, #000000 60%, transparent)"
+    "--shadow-lg": "0 14px 36px color-mix(in srgb, #000000 60%, transparent)",
+    "--font-heading": "\"IBM Plex Sans\", system-ui, sans-serif",
+    "--font-body": "\"IBM Plex Sans\", system-ui, sans-serif",
+    "--font-mono": "\"IBM Plex Mono\", ui-monospace, Menlo, monospace"
   }
 }

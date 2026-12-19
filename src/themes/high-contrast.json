@@ -26,8 +26,8 @@
     "--color-accent-700": "#082c91",
     "--color-accent-800": "#051e61",
     "--color-accent-900": "#03123a",
-    "--weight-strong": "800",
-    "--label-weight": "800",
+    "--weight-strong": "700",
+    "--label-weight": "700",
     "--border-width": "2px",
     "--radius-sm": "0px",
     "--radius-md": "0px",
@@ -36,6 +36,8 @@
     "--active-tint": "26%",
     "--shadow-sm": "none",
     "--shadow-md": "none",
-    "--shadow-lg": "0 0 0 2px #000000"
+    "--shadow-lg": "0 0 0 2px #000000",
+    "--font-heading": "\"Atkinson Hyperlegible\", system-ui, sans-serif",
+    "--font-body": "\"Atkinson Hyperlegible\", system-ui, sans-serif"
   }
 }

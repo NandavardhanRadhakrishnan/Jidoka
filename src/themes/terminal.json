@@ -27,8 +27,8 @@
     "--color-accent-700": "#97f7b7",
     "--color-accent-800": "#bdfad1",
     "--color-accent-900": "#defce8",
-    "--font-heading": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-    "--font-body": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "--font-heading": "\"IBM Plex Mono\", ui-monospace, Menlo, monospace",
+    "--font-body": "\"IBM Plex Mono\", ui-monospace, Menlo, monospace",
     "--weight-strong": "600",
     "--label-weight": "600",
     "--label-transform": "uppercase",
@@ -56,6 +56,7 @@
     "--active-tint": "24%",
     "--shadow-sm": "none",
     "--shadow-md": "0 0 0 1px color-mix(in srgb, #3dff8b 35%, transparent)",
-    "--shadow-lg": "0 0 0 1px color-mix(in srgb, #3dff8b 45%, transparent), 0 12px 30px color-mix(in srgb, #000000 70%, transparent)"
+    "--shadow-lg": "0 0 0 1px color-mix(in srgb, #3dff8b 45%, transparent), 0 12px 30px color-mix(in srgb, #000000 70%, transparent)",
+    "--font-mono": "\"IBM Plex Mono\", ui-monospace, Menlo, monospace"
   }
 }
