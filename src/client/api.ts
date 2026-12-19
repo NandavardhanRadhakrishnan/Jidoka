@@ -9,6 +9,9 @@ import type { Org, Person, ResolvedParticipant, Roster } from "../domain/roster"
 import type { PollRecord } from "../repo/sourcePolls";
 import type { SourceItemRow } from "../repo/sourceItems";
 import type { SourceItem } from "../sources/types";
+import type { Theme } from "../domain/theme";
+
+export type ThemesListing = { activeId: string; themes: (Theme & { bundled?: boolean })[] };
 
 export type { Rule };
 export type { Hint };
@@ -463,4 +466,12 @@ export const api = {
     acknowledgedWriteTools?: string[];
   }) =>
     json<{ task: Task }>("/api/chains", { method: "POST", body: JSON.stringify(input) }).then((r) => r.task),
+  themesList: () => json<ThemesListing>("/api/themes"),
+  themeActivate: (id: string) =>
+    json<{ activeId: string }>("/api/themes/active", { method: "PUT", body: JSON.stringify({ id }) }),
+  themeCreate: (input: { name: string; tokens: Record<string, string> }) =>
+    json<{ theme: Theme; ignored: string[] }>("/api/themes", { method: "POST", body: JSON.stringify(input) }),
+  themeUpdate: (id: string, input: { name: string; tokens: Record<string, string> }) =>
+    json<{ theme: Theme; ignored: string[] }>(`/api/themes/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  themeDelete: (id: string) => json<{ ok: boolean }>(`/api/themes/${id}`, { method: "DELETE" }),
 };
