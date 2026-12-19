@@ -123,3 +123,18 @@ Source: the roster brainstorm (spec to follow under `docs/superpowers/specs/`).
 - **No timeout on generate/fix.** A long generation has no client- or server-side timeout.
 - **Generated code runs before review.** `createSource()` and top-level statements run in-process during the generator's shape check, before the draft is shown.
 - **Minor:** invalid extensions show a blank name; the API key input isn't masked; a credential whose auth mode no longer matches the manifest is only detected by `getToken()`; the `jidoka-ext-cache` temp dir is never swept; the PKCE pending-connect map has no TTL.
+
+## Theming follow-ups
+
+- **Visual theme editor.** Appearance edits tokens as text; color pickers and live previews would be friendlier.
+- **Web font loading.** Only Archivo is bundled; a theme naming another font family renders it only if installed. Loading web fonts needs a policy (bundled, or fetched).
+- **Dark-mode auto-switch.** Follow the OS `prefers-color-scheme` by picking a light or dark theme automatically.
+- **Tauri persistence.** The active theme lives in the server settings; decide how the desktop shell stores and applies it.
+- **Theme sharing.** Import and export are file-based; a shared gallery is an open idea.
+- **No visual pass on all screens.** The three themes were never checked on every screen; needs a manual pass or browser automation.
+- **Modernist primary button contrast.** The primary-button pair (bg text on the red accent) is 3.76:1, under the 4.5:1 target for normal text.
+- **className lint blind spot.** `themeLint` does not catch undefined classNames built from non-literal parts mixed with literals.
+- **Other lint blind spots.** Fixed line-heights, fixed label-column widths and the focus ring `outline: 2px` are not flagged.
+- **Unsaved edits are lost** when switching themes in Appearance.
+- **`refreshThemeCss` failures are silent.** A failed reload of the theme CSS gives the user no message.
+- **`DEFAULT_ID` is duplicated** in `Appearance.tsx` instead of shared with the server-side default.
