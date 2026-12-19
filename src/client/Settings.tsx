@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type EffectiveSettings, type SettingsPatch } from "./api";
+import { Appearance } from "./Appearance";
 
 interface McpServerRow {
   name: string;
@@ -262,6 +263,9 @@ export function Settings() {
           </div>
         </div>
       </section>
+
+      <hr className="hr" />
+      <Appearance />
 
       {error && <p className="error-text">{error}</p>}
       {saved && <p className="text-muted">Saved — restart the server for this to take effect.</p>}
